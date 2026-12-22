@@ -1,0 +1,50 @@
+/* 候选行情与已成交 B/S 图分开，未打开时不绘制图表。 */
+.cand-table .candidate-link{
+  color:#89e6fc;background:#10273b;border:1px solid #28526a;border-radius:.4rem;
+  font:inherit;line-height:1.5;white-space:nowrap;padding:.14rem .38rem;cursor:pointer}
+.cand-table .candidate-link small{font:500 .82rem var(--sans);color:#acc9dd}
+.cand-table tr:has(.candidate-link){cursor:pointer}
+.cand-table tr:hover .candidate-link{border-color:#50c4e5;color:#fff}
+html:has(#candidateDialog[open]){overflow:hidden}
+#candidateDialog{
+  width:min(68rem,96vw);max-width:none;max-height:94dvh;overscroll-behavior:contain;
+  color:var(--ink);background:#0e192a;border:1px solid #344962;border-radius:1rem;
+  margin:auto;padding:0 1.25rem 1rem;font:1rem/1.55 var(--sans);font-variant-numeric:tabular-nums}
+#candidateDialog::backdrop{background:#030913cf}
+#candidateDialog header,.cand-tools,.cand-group,#candidateQuote,#candidateMA{
+  display:flex;align-items:center;gap:.45rem 1rem;flex-wrap:wrap}
+#candidateDialog header{
+  position:sticky;top:0;z-index:2;border-bottom:1px solid var(--line2);
+  padding:.9rem 0;justify-content:space-between;background:#0e192a;flex-wrap:nowrap}
+#candidateDialog h2{font-size:1.3rem;margin:0;overflow-wrap:anywhere}
+#candidateAgent{font-size:.94rem;color:var(--cyan)}
+#candidateDialog button{
+  font:500 .95rem/1.4 var(--sans);color:#c9d8e8;background:#17273c;
+  border:1px solid #334963;border-radius:.5rem;padding:.43rem .78rem;white-space:nowrap;cursor:pointer}
+#candidateDialog button:hover{border-color:#38b2cd}
+#candidateDialog button[aria-pressed=true]{color:#a6f5ff;background:#113b50;border-color:#248dad}
+#candidateDialog button:disabled{opacity:.46;cursor:default}
+.cand-tools{justify-content:space-between;margin:1rem 0}
+.cand-group{gap:.4rem}
+#candidateIndex{min-width:4rem;color:var(--sub);font: .95rem var(--mono);text-align:center}
+#candidateChart{background:#0b1525;border:1px solid var(--line2);border-radius:.7rem;padding:.8rem .95rem}
+#candidateQuote{color:#adc1db;gap:.25rem .92rem}
+#candidateQuote b,#candidateQuote strong{color:var(--ink);font:600 1rem var(--mono)}
+#candidateQuote .cand-partial{color:#ffc16c;font-family:var(--sans)}
+#candidateMA{margin-top:.45rem;font:.95rem var(--mono)}
+#candidatePlot{height:clamp(16rem,48vh,30rem);margin:.25rem 0;cursor:crosshair;touch-action:pan-y}
+#candidatePlot:focus-visible{outline:1px dashed var(--cyan)}
+#candidatePlot svg{display:block;width:100%;height:100%;font-family:var(--mono);fill:#afc4df}
+.cand-help,#candidateDialog footer,#candidateStatus{font-size:.93rem;color:var(--sub);overflow-wrap:anywhere}
+#candidateStatus{margin:.8rem 0 .25rem}
+#candidateChart[hidden]+#candidateStatus{padding:3rem .5rem;text-align:center;font-size:1rem;color:var(--ink)}
+@media (max-width:600px){
+  #candidateDialog{padding:0 .65rem .8rem}
+  #candidateDialog header{gap:.35rem}
+  #candidateDialog h2{font-size:1.1rem}
+  #candidateDialog button{padding:.4rem .5rem}
+  #candidateChart{padding:.6rem .38rem}
+  .cand-tools{gap:.5rem .2rem}
+  .cand-tools .cand-group:nth-child(2){order:1}
+  #candidateQuote,#candidateMA{gap:.25rem .6rem}
+}

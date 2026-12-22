@@ -1,0 +1,225 @@
+"""真实策略与撮合的仓位回归。行情由测试构造，每个个体只使用独立的内存库。"""
+import sqlite3
+import threading
+import unittest
+from dataclasses import replace
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from arena import clock, market, sizing, store
+from arena.account import charges, money
+from arena.agent import Agent
+from arena.config import DEFAULT_AGENTS, INITIAL_CENTS, MAX_POSITIONS
+from arena.strategies import Decision
+
+
+class AdaptiveSizingTests(unittest.TestCase):
+    now = datetime(2026, 12, 21, 10, tzinfo=clock.CN)
+    base = "600001"
+
+    def agent(self, agent_id="low"):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.executescript(store.SCHEMA)
+        # 只取静态清单中的策略定义。正式版 db_path() 会创建目录，测试不调用它。
+        profile = next(s for s in DEFAULT_AGENTS if s.id == agent_id)
+        spec = SimpleNamespace(id=profile.id, strategy=profile.strategy,
+                               params=dict(profile.params), market=profile.market,
+                               db_path=lambda: ":memory:")
+        a = Agent(spec, market.QuoteCache(), threading.Event())
+        a.db, a.account = db, store.load(db)
+        with patch.object(clock, "clock", return_value=self.now):
+            a._bootstrap()
+        return a
+
+    def quote(self, code, price=5050, when=None):
+        return market.Quote(code, int((when or self.now).timestamp()), code,
+                            price, price, price, price, price, price, price,
+                            100000, 100000, 1000000, price * 1000)
+
+    def seed(self, a, qty, code=base, days=3):
+        """通过正常成交准备旧仓，模拟新限额启用前的持仓。"""
+        when = self.now - timedelta(days=days)
+        amount = money(10000, qty)
+        f = a.account.buy(when, self.quote(code, 10000, when), "原始建仓", a.strategy.name,
+                          budget=amount + sum(charges("买入", amount)))
+        self.assertEqual(f.qty, qty)
+        with a.db:
+            store.write_fill(a.db, f)
+            store.save(a.db, a.account)
+
+    def tick(self, a, frame):
+        # 低位挖掘贴均线。趋势做 T 站上均线。两者的现价均等于日内均价。
+        bars = {c: [{"close": q.last - (100 if a.spec.strategy == "trend_t" else 0)}] * 21
+                for c, q in frame.items()}
+        a.quotes.frame_version += 1
+        with patch.object(clock, "clock", return_value=self.now), \
+             patch.object(a, "_calendar", return_value=(True, "test")), \
+             patch.object(a, "_load_bars", return_value=bars), \
+             patch.object(a.quotes, "get", return_value=frame):
+            a._tick()
+
+    def today(self, a):
+        self.assertTrue(store.verify(a.db))
+        # 非成交帧只更新内存中的盯市峰值和回撤。核对撮合产生的资金及持仓。
+        saved = store.load(a.db)
+        self.assertEqual((saved.seq, saved.cash), (a.account.seq, a.account.cash))
+        self.assertEqual({c: p.qty for c, p in saved.positions.items()},
+                         {c: p.qty for c, p in a.account.positions.items()})
+        return list(a.db.execute("SELECT * FROM fills WHERE day=? ORDER BY id",
+                                 (self.now.date().isoformat(),)))
+
+    def test_cold_start_caps_and_tapers_in_one_frame_and_later_frames(self):
+        frame = {str(c): self.quote(str(c)) for c in range(600010, 600024)}
+        for agent_id, limit in (("low", 5), ("trend", 4)):
+            with self.subTest(agent_id=agent_id):
+                a = self.agent(agent_id)
+                self.tick(a, frame)
+                first = self.today(a)
+                self.assertEqual(len(first), limit)
+                self.assertEqual(len({f["code"] for f in first}), limit)
+                equity = INITIAL_CENTS
+                for held, f in enumerate(first):
+                    self.assertEqual(f["side"], "买入")
+                    budget = equity * 9 * (100 - 5 * held) // 10000
+                    self.assertEqual(f["qty"], a.account.max_position_qty(f["price"], budget))
+                    equity -= f["fee"] + f["impact"]
+                for _ in range(3):
+                    self.tick(a, frame)
+                self.assertEqual(self.today(a), first)
+                self.assertGreater(len(a.watchlist), limit)
+
+    def test_rate_is_smoothed_and_budget_increases_monotonically(self):
+        for trend, ceiling in ((False, 8), (True, 6)):
+            previous = None
+            for wins in range(51):
+                history = dict(wins=wins, trades=50, symbols={self.base: dict(wins=wins, trades=50)})
+                p = sizing.plan(history, INITIAL_CENTS, INITIAL_CENTS, 0, trend=trend, code=self.base)
+                self.assertEqual(p["adjusted_bp"], p["rate_bp"])
+                self.assertEqual(p["rate_bp"], (wins + 4) * 10000 // 58)
+                self.assertLessEqual(p["limit"], ceiling)
+                self.assertLess(p["budget"], INITIAL_CENTS * 15 // 100)
+                if previous:
+                    self.assertGreater(p["budget"], previous["budget"])
+                    self.assertGreaterEqual(p["limit"], previous["limit"])
+                previous = p
+            self.assertEqual(previous["limit"], ceiling)
+
+    def test_one_win_is_not_a_certain_win_or_a_large_allocation(self):
+        h = dict(wins=1, trades=1, symbols={self.base: dict(wins=1, trades=1)})
+        p = sizing.plan(h, INITIAL_CENTS, INITIAL_CENTS, 0, code=self.base)
+        self.assertEqual(p["adjusted_bp"], 5555)
+        self.assertLess(p["budget"], INITIAL_CENTS // 10)
+
+    def test_execution_rechecks_cap_for_excess_queued_orders_on_every_agent(self):
+        # 绕过选股直接提交过量的新仓意图，验证撮合层也能独立守住限额。
+        for profile in DEFAULT_AGENTS:
+            with self.subTest(agent_id=profile.id):
+                a = self.agent(profile.id)
+                first = 513000 if a.t0 else 600001
+                frame = {str(c): replace(self.quote(str(c)), kind=profile.market)
+                         for c in range(first, first + MAX_POSITIONS)}
+                orders = [Decision("买入", code) for code in frame]
+                a._execute_all(self.now, orders, frame)
+                self.assertEqual(len(self.today(a)), 4 if profile.id == "trend" else 5)
+
+    def test_live_equity_cash_floor_when_the_last_purchase_is_constrained(self):
+        for agent_id, qty, reserve_pct in (("low", 24200, 15), ("trend", 17000, 40)):
+            with self.subTest(agent_id=agent_id):
+                a = self.agent(agent_id)
+                self.seed(a, qty)
+                frame = {self.base: self.quote(self.base, 10200),
+                         "600002": self.quote("600002"), "600003": self.quote("600003")}
+                self.tick(a, frame)
+                self.tick(a, frame)
+                self.assertEqual(len(self.today(a)), 1)
+                self.assertGreaterEqual(a.account.cash * 100,
+                                        a.account.marked_equity(frame) * reserve_pct)
+
+    def test_duplicate_open_order_never_adds_to_a_position(self):
+        a = self.agent()
+        frame = {self.base: self.quote(self.base)}
+        order = Decision("买入", self.base, "信号")
+        a._execute_all(self.now, [order, order], frame)
+        a._execute_all(self.now, [order], frame)
+        fills = self.today(a)
+        self.assertEqual(len(fills), 1)
+        self.assertEqual(a.account.positions[self.base].qty, fills[0]["qty"])
+
+    def test_closed_results_belong_to_each_agent_and_symbol(self):
+        sizes = []
+        for won in (False, True):
+            a = self.agent()
+            # 目标股有 12 笔同方向结果，另有 4 笔反向结果使个体和标的胜率可区分。
+            for days in range(34, 2, -2):
+                code = self.base if days <= 26 else "600999"
+                self.seed(a, 100, code, days=days)
+                when = self.now - timedelta(days=days - 1)
+                profit = won if code == self.base else not won
+                q = self.quote(code, 10500 if profit else 9500, when)
+                f = a.account.sell(when, q, "已平仓样本")
+                with a.db:
+                    store.write_fill(a.db, f)
+                    store.save(a.db, a.account)
+            # 先下有历史的股票，再下同价无历史的股票。历史全败时首单仍应小于第二单。
+            frame = {str(c): self.quote(str(c)) for c in range(600001, 600013)}
+            self.tick(a, frame)
+            fills = self.today(a)
+            self.assertEqual(fills[0]["code"], self.base)
+            sizes.append((len(fills), fills[0]["qty"], fills[1]["qty"]))
+        losses, wins = sizes
+        self.assertLess(losses[0], wins[0])
+        self.assertLess(losses[1], losses[2])
+        self.assertGreater(wins[1], wins[2])
+        self.assertLess(losses[2], wins[2])
+
+    def test_same_frame_high_sale_protects_repurchase_cash_and_fees(self):
+        a = self.agent("trend")
+        self.seed(a, 16000)
+        # 以此报价新开 16 手会挤占回补费用，15 手则可保留全部回补款。
+        frame = {self.base: self.quote(self.base, 10500), "600002": self.quote("600002", 10460)}
+        self.tick(a, frame)
+        sale, entry = self.today(a)
+        self.assertEqual((sale["side"], sale["code"], sale["qty"]), ("卖出", self.base, 4800))
+        self.assertEqual((entry["side"], entry["code"]), ("买入", "600002"))
+        principal = money(sale["price"], sale["qty"])
+        reserve = principal + sum(charges("买入", principal))
+        self.assertGreaterEqual((a.account.cash - reserve) * 100, a.account.marked_equity(frame) * 40)
+
+        frame[self.base] = self.quote(self.base, 10000)
+        frame["600003"] = self.quote("600003")
+        orders = a._decide_all(self.now, self.now.date().isoformat(), 600, frame,
+                               {"600003": [{"close": 4900}] * 21}, {}, frame)
+        # 即使新开仓排在指令列表前面，已有仓位仍应先接回。
+        orders.sort(key=lambda d: d.code == self.base)
+        a._execute_all(self.now, orders, frame)
+        cover, new = self.today(a)[2:]
+        self.assertEqual((cover["side"], cover["code"], cover["qty"]), ("买入", self.base, 4800))
+        self.assertEqual((new["side"], new["code"]), ("买入", "600003"))
+        self.assertGreaterEqual(a.account.cash * 100, a.account.marked_equity(frame) * 40)
+
+    def test_existing_full_portfolio_can_still_sell_cover_and_stop(self):
+        a = self.agent("trend")
+        frame = {}
+        for i in range(MAX_POSITIONS):
+            code = str(600001 + i)
+            self.seed(a, 1000, code)
+            frame[code] = self.quote(code, 10000)
+        newcomer = "600099"
+        frame[newcomer] = self.quote(newcomer)
+        self.tick(a, frame)
+        self.assertEqual(self.today(a), [])
+        for price in (10500, 10000, 9500):
+            frame[self.base] = self.quote(self.base, price)
+            self.tick(a, frame)
+        self.assertEqual([(f["side"], f["code"], f["qty"]) for f in self.today(a)], [
+            ("卖出", self.base, 300), ("买入", self.base, 300), ("卖出", self.base, 700)])
+        self.assertEqual(a.account.positions[self.base].qty, 300)
+        self.assertNotIn(newcomer, a.account.positions)
+        self.assertEqual(len(a.account.positions), MAX_POSITIONS)
+
+
+if __name__ == "__main__":
+    unittest.main()

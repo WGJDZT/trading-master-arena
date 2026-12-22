@@ -1,0 +1,187 @@
+"""只读日线逐日前推，比较定价止盈止损和加上量化日线复核后的持有结果。"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sqlite3
+import sys
+from collections import Counter, defaultdict
+from contextlib import closing
+from datetime import date
+from pathlib import Path
+from statistics import mean
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from arena import config, databank, quant, sizing
+from arena.account import Account, charges, money
+from arena.strategies.quant_holding import DailyReview, WINDOWS
+
+
+ENGINES = {"qmulti": "factor_multi", "qpair": "pair_trading",
+           "qvol": "volatility", "qseason": "seasonality"}
+PAIR = ("601398", "601988")
+
+
+def read_bars(path, start, end):
+    """不调用刷新/建库逻辑，日期固定后，摘要能暴露重拉或复权数据的变化。"""
+    digest = hashlib.sha256()
+    days = defaultdict(dict)
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.row_factory = sqlite3.Row
+        for r in db.execute("""SELECT day,code,open,close,volume FROM bars
+                              WHERE day BETWEEN ? AND ? ORDER BY day,code""", (start, end)):
+            digest.update(repr(tuple(r)).encode("ascii"))
+            days[r["day"]][r["code"]] = dict(r)
+    return days, digest.hexdigest()
+
+
+def candidates(engine, day, history, focus):
+    """历史的最后一个交易日已收盘。今日开盘后才知道的成交量不进入选股。"""
+    scores = quant.run(engine, history, day=day, today=date.fromisoformat(day),
+                       universe=PAIR if engine == "pair_trading" else None, quotes=focus)
+    return sorted((c for c, score in scores.items() if score > 0 and c in focus), reverse=True)
+
+
+class Book:
+    """手工维护内存头寸，直接复用项目手续费、整手预算和按完整平仓更新的仓位算法。"""
+
+    def __init__(self):
+        self.cash = self.peak = config.INITIAL_CENTS
+        self.drawdown = self.fees = 0
+        self.positions = {}
+        self.stats = dict(wins=0, trades=0, symbols={})
+        self.causes = Counter()
+        self.ages = []
+
+    def equity(self):
+        return self.cash + sum(money(p["mark"], p["qty"]) for p in self.positions.values())
+
+    def step(self, index, today, picks, review):
+        # 只在开盘取样，先复核旧持仓再选新仓；同一开盘不往返，T+1。
+        held = set(self.positions)
+        for code in sorted(held):
+            bar = today.get(code)
+            if not bar or not bar["open"]:
+                continue
+            pos = self.positions[code]
+            pos["mark"] = px = bar["open"]
+            age = index - pos["entry"]
+            if px >= pos["cost"] * 10400 // 10000:
+                cause = "target"
+            elif px <= pos["cost"] * 9800 // 10000:
+                cause = "stop"
+            elif review and review.exit_reason(code, age):
+                cause = "review"
+            else:
+                continue
+            gross = money(px, pos["qty"])
+            fee = sum(charges("卖出", gross))
+            self.fees += fee
+            self.cash += gross - fee
+            profit = gross - fee - pos["basis"]
+            for s in (self.stats, self.stats["symbols"].setdefault(code, dict(wins=0, trades=0))):
+                s["trades"] += 1
+                s["wins"] += profit > 0
+            self.causes[cause] += 1
+            self.ages.append(age)
+            del self.positions[code]
+        for code in picks:
+            if code in held or code not in today or not today[code]["open"]:
+                continue
+            plan = sizing.plan(self.stats, self.equity(), self.cash, len(self.positions), code=code)
+            if not plan["room"]:
+                break
+            px = today[code]["open"]
+            qty = Account().max_position_qty(px, plan["budget"])
+            if not qty:
+                continue
+            amount = money(px, qty)
+            fee = sum(charges("买入", amount))
+            self.fees += fee
+            self.cash -= amount + fee
+            self.positions[code] = dict(entry=index, basis=amount+fee, qty=qty,
+                                        cost=(amount+fee)*10//qty, mark=px)
+        for code, pos in self.positions.items():
+            if code in today and today[code]["close"]:
+                pos["mark"] = today[code]["close"]
+        equity = self.equity()
+        self.peak = max(self.peak, equity)
+        self.drawdown = max(self.drawdown, 1 - equity / self.peak)
+
+    def result(self):
+        return dict(net=round((self.equity() - config.INITIAL_CENTS) / 100, 2),
+                    fees=round(self.fees / 100, 2), dd_pct=round(100 * self.drawdown, 3),
+                    closed=len(self.ages), wins=self.stats["wins"], held=len(self.positions),
+                    review=self.causes["review"], mean_age=round(mean(self.ages), 2) if self.ages else None)
+
+
+class ImmediatePairReview(DailyReview):
+    """首轮对照用的配对提前离场规则，独立于策略适配器。"""
+
+    def exit_reason(self, code, age):
+        early, late = WINDOWS[self.engine]
+        pair = self._pair(code) if age >= early else None
+        if pair and (pair[0] >= -0.5 or (age >= late and pair[0] >= -2)):
+            return "价比单独触发"
+        return ""
+
+
+def simulate(days, start, split, engines=ENGINES, pair_immediate=False):
+    history = defaultdict(list)
+    focus = set()
+    books = {(key, phase, variant): Book() for key in engines
+             for phase in ("early", "late") for variant in ("base", "dynamic")}
+    signals = Counter()
+    for index, (day, today) in enumerate(sorted(days.items())):
+        if day >= start:
+            phase = "early" if day < split else "late"
+            # 日线库按代码升序返回；第一名不在可买池时，保持原策略的观望。
+            bars = dict(sorted(history.items()))
+            for key in engines:
+                engine = ENGINES[key]
+                available = focus | set(PAIR) if key == "qpair" else focus
+                picks = candidates(engine, day, bars, available)
+                signals[key, phase] += bool(picks)
+                cls = ImmediatePairReview if pair_immediate and key == "qpair" else DailyReview
+                review = cls(engine, day, bars, PAIR if key == "qpair" else None)
+                books[key, phase, "base"].step(index, today, picks, None)
+                books[key, phase, "dynamic"].step(index, today, picks, review)
+        # 所有当日交易完成后才发布当日收盘、成交量和次日的活跃池。
+        for code, bar in today.items():
+            if bar["close"] > 0:
+                history[code].append(bar)
+        stocks = (c for c in today if config.is_main_board(c))
+        focus = set(sorted(stocks, key=lambda c: today[c]["volume"] * today[c]["close"],
+                           reverse=True)[:config.FOCUS_TOP])
+    for key in engines:
+        for phase in ("early", "late"):
+            yield dict(agent=key, phase=phase, signal_days=signals[key, phase],
+                       **{v: books[key, phase, v].result() for v in ("base", "dynamic")})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", type=Path, default=databank.DB)
+    parser.add_argument("--warmup", default="2026-06-25")
+    parser.add_argument("--start", default="2026-07-31")
+    parser.add_argument("--split", default="2026-11-23")
+    parser.add_argument("--end", default="2026-12-18")
+    parser.add_argument("--agent", nargs="+", choices=ENGINES, default=list(ENGINES))
+    parser.add_argument("--pair-immediate", action="store_true", help="复现只看价比的配对初稿")
+    args = parser.parse_args()
+    if not (args.warmup < args.start < args.split <= args.end):
+        parser.error("需满足 warmup < start < split <= end")
+    days, digest = read_bars(args.db, args.warmup, args.end)
+    if not days or not any(args.start <= d < args.split for d in days) or max(days) < args.split:
+        parser.error("样本不足")
+    print("sha256", digest, "sessions", len(days), "rows", sum(map(len, days.values())),
+          "review", WINDOWS, flush=True)
+    for record in simulate(days, args.start, args.split, args.agent, args.pair_immediate):
+        print(json.dumps(record, ensure_ascii=False), flush=True)
+
+
+if __name__ == "__main__":
+    main()

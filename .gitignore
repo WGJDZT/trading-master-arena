@@ -1,0 +1,35 @@
+# 本地运行数据、账本、盯盘偏好和导出文件
+/data/
+/账本备份/
+/资金曲线视频/
+*.sqlite
+*.sqlite3
+*.sqlite*
+*.db
+*.db-*
+*.log
+*.log.*
+*.csv
+*.mp4
+*.zip
+*.bak
+*.tmp
+
+# 本地环境
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+node_modules/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#070b14">
+<title>交易大师 · ARENA CONTROL</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/trade-points.css">
+<link rel="stylesheet" href="/replays.css">
+<link rel="stylesheet" href="/insights.css">
+<link rel="stylesheet" href="/reviews.css">
+<link rel="stylesheet" href="/candidate.css">
+<link rel="stylesheet" href="/watch.css">
+<script src="/watch.js" defer></script>
+<script src="/insights.js" defer></script>
+<script src="/trade-points.js" defer></script>
+<script src="/reviews.js" defer></script>
+<script src="/candidate.js" defer></script>
+<script src="/app.js" defer></script>
+<script src="/replays.js" defer></script>
+</head>
+<body>
+<div class="aurora" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="mark"><span>策</span></div>
+    <div class="brand-txt"><b>交易大师</b><small id="brandVer">ARENA CONTROL</small></div>
+  </div>
+  <div class="phase-wrap">
+    <span id="phase" class="phase-pill"><i></i>连接中</span>
+    <span id="policy" class="policy">模拟仓允许一切发生 · 全市场 ±10% 主板</span>
+  </div>
+  <div class="clock-wrap">
+    <div id="clock" class="clock">--:--:--</div>
+    <div id="date" class="date">北京时间 · 等待同步</div>
+  </div>
+  <div class="status-lights" id="lights"></div>
+  <div class="top-actions">
+    <button id="watchOpen" type="button" aria-haspopup="dialog" title="桌面盯盘设置"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><rect x="1.5" y="2.5" width="17" height="12" rx="2.5"/><path d="M4 11l4-4 3 2 4-4M10 15v2M6 17.5h8"/></svg>盯盘浮窗</button>
+    <label class="font-choice" title="仅调整本浏览器的显示字号">
+      <span>字号</span><select id="fontSize" aria-label="显示字号">
+        <option value="normal">标准</option><option value="large">大字</option><option value="larger">特大</option>
+      </select>
+    </label>
+    <div class="refresh-ring" title="下次自动刷新"><svg viewBox="0 0 36 36"><circle class="rbg" cx="18" cy="18" r="15"/><circle id="ring" class="rfg" cx="18" cy="18" r="15"/></svg><span id="countdown">4</span></div>
+    <button id="btnRefresh" class="icon-btn" title="立即刷新" aria-label="立即刷新">⟳</button>
+    <button id="btnFull" class="icon-btn" title="全屏" aria-label="全屏">⛶</button>
+  </div>
+</header>
+
+<!-- 巡视导航：切换视图只改变浏览器路由，不触碰任何个体线程 -->
+<nav class="patrol" aria-label="巡视导航">
+  <button class="nav-main" id="navMain"><i>◉</i>主体总览<small>0</small></button>
+  <span class="nav-div"></span>
+  <div class="nav-agents" id="navAgents"></div>
+  <span class="readonly-badge" title="上位机只有只读接口，巡查不会改变个体运行"><i>◈</i>只读巡查</span>
+</nav>
+
+<main class="dash">
+  <div id="opsAlert" class="ops-alert" role="status" aria-live="polite" hidden></div>
+
+  <!-- ============ 主体视图 ============ -->
+  <div class="view" id="viewMain">
+    <section class="kpis" id="kpis"></section>
+    <div class="grid">
+      <section class="panel span8" id="panel-curve">
+        <div class="phead">
+          <div><h2>资金曲线 <em>EQUITY CURVES</em></h2><p class="sub">北京时间 09:00–15:00 · 收盘后固定</p></div>
+          <div class="legend" id="legend"></div>
+        </div>
+        <div id="fundMain"></div>
+        <div class="chart-box" id="chart"></div>
+        <details class="replays" id="replays" hidden>
+          <summary>资金曲线存档 <span>近 7 个工作日 · 09:00–15:00 · 排名竞速、横竖屏视频与复盘解说</span></summary>
+          <p class="replay-schedule">北京时间 15:10 自动存档，16:10 补查。</p>
+          <div id="replayList" aria-live="polite"></div>
+        </details>
+      </section>
+
+      <section class="panel span4" id="panel-market">
+        <div class="phead"><div><h2>市场温度 <em>MARKET PULSE</em></h2><p class="sub" id="marketSub">共享行情快照</p></div></div>
+        <div id="market"></div>
+      </section>
+
+      <section class="panel span12" id="panel-agents">
+        <div class="phead"><div><h2>个体矩阵 <em>AGENT MATRIX</em></h2><p class="sub">独立线程 · 独立 SQLite 账本 · 30 万初始资金 · 点击进入个体巡检页</p></div>
+          <span class="hint" id="agentCount"></span></div>
+        <div class="agents" id="agents"></div>
+        <div id="exposures"></div>
+      </section>
+
+      <section class="panel span5" id="panel-rank">
+        <div class="phead"><div><h2>竞赛排名 <em>LEADERBOARD</em></h2><p class="sub" id="rankStamp">等待首次排名</p></div></div>
+        <div class="tabs" id="rankTabs" role="group" aria-label="排名指标">
+          <button data-p="day" class="on" aria-pressed="true">当日盈亏</button><button data-p="month" aria-pressed="false">当月盈亏</button>
+          <button data-p="win" aria-pressed="false">胜率</button><button data-p="total" aria-pressed="false">累计收益</button>
+          <button data-p="score" aria-pressed="false">综合评分</button>
+        </div>
+        <p id="rankHint">当日盈亏按当前权益减去日初权益计算</p>
+        <div id="rankList" class="rank-list"></div>
+      </section>
+
+      <section class="panel span7" id="panel-heart">
+        <div class="phead"><div><h2>思考心跳 <em>THOUGHT STREAM</em></h2><p class="sub">每 30 秒记录一次 · 成交即时追加 · 逐笔明细见下方流水</p></div>
+          <span class="live"><i></i>LIVE <b id="beatCount">0</b></span></div>
+        <div id="heartList" class="heart-list"></div>
+      </section>
+
+      <section class="panel span7" id="panel-fills">
+        <div class="phead"><div><h2>成交流水 <em>EXECUTION TAPE</em></h2><p class="sub">点击任一笔，查看该个体成交当日的分时与买卖点</p></div>
+          <span class="hint" id="fillCount"></span></div>
+        <div class="table-scroll"><table class="tape"><thead><tr>
+          <th>时间</th><th>个体</th><th>标的</th><th>方向</th><th>价格</th><th>数量</th><th>金额</th><th>已实现</th><th>决策依据</th>
+        </tr></thead><tbody id="fillBody"></tbody></table></div>
+      </section>
+
+      <section class="panel span5" id="panel-notes">
+        <div class="phead"><div><h2>复盘笔记 <em>REVIEW NOTES</em></h2><p class="sub">每日 15:30 上报 · 点击查看策略成功率、盈亏来源与当日曲线</p></div></div>
+        <div id="noteList" class="note-list"></div>
+      </section>
+
+      <section class="panel span12 console" id="panel-console">
+        <div class="phead"><div><h2>上位机控制台 <em>SYSTEM CONSOLE</em></h2><p class="sub">自动运行，无需人工启停；此处仅提供只读诊断与数据导出</p></div>
+          <div class="console-actions">
+            <button id="btnVerify" class="btn">账本核对</button>
+            <a class="btn" href="/api/export.csv" download="交易大师-成交流水.csv">导出 CSV</a>
+          </div></div>
+        <div id="console" class="console-grid"></div>
+        <div id="universe" class="console-grid universe-grid"></div>
+        <details id="perfBox" class="study-details">
+          <summary>接口响应与交易耗时</summary><div id="perfBody"></div>
+        </details>
+        <div id="verifyOut" class="verify-out"></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- ============ 个体巡检视图 ============ -->
+  <div class="view" id="viewAgent" hidden>
+    <div class="inspect-banner">
+      <span class="ib-icon">◈</span>
+      <div><b>只读巡查模式</b><span>本页所有数据来自独立只读连接与共享行情帧；切换个体、刷新、进出本页都不会改变该个体或其他个体的运行、账本与决策。</span></div>
+      <span class="ib-key">Esc 返回主体 · ← → 切换个体</span>
+    </div>
+    <div id="agentHero"></div>
+    <div class="agent-tabs" id="agentTabs">
+      <button data-t="overview" class="on">总览 · 持仓与思考</button>
+      <button data-t="rules">策略与规则</button>
+      <button data-t="selection">选股视野</button>
+      <button data-t="records">交易与复盘</button>
+      <button data-t="quality">交易分析</button>
+    </div>
+    <div class="detail-stamp" id="detailStamp">正在读取该个体的独立账本…</div>
+    <div id="agentContent"></div>
+  </div>
+
+  <footer class="foot">模拟盘 · 仅供策略验证，不构成投资建议 · 个股 ±10% 主板 T+1 · ETF T+0 高频个体为独立制度实验</footer>
+</main>
+
+<div class="toast" id="toast"></div>
+<dialog id="watchDialog" aria-labelledby="watchTitle">
+  <div class="watch-top"><h2 id="watchTitle">桌面盯盘设置</h2><button type="button" id="watchClose">关闭</button></div>
+  <label for="watchAgent">绑定个体</label>
+  <select id="watchAgent"></select>
+  <div id="watchPreview" role="status" aria-live="polite"></div>
+  <p>按住横条拖动，右键调整透明度和提醒，滚轮切换信息。</p>
+  <button type="button" id="watchStart">打开桌面浮窗</button>
+</dialog>
+<dialog id="tradeDialog" aria-labelledby="ptTitle">
+  <div class="pt-title"><h2 id="ptTitle">B/S 买卖点</h2><span id="ptAgent"></span><button id="ptClose" autofocus>关闭</button></div>
+  <div id="ptBody"></div>
+</dialog>
+<dialog id="rvDialog" aria-labelledby="rvTitle">
+  <div class="rv-top">
+    <h2 id="rvTitle">复盘笔记</h2>
+    <label><span>复盘日期</span><select id="rvDay" aria-label="复盘日期"></select></label>
+    <button type="button" id="rvClose" autofocus>关闭</button>
+  </div>
+  <div class="rv-layout">
+    <aside id="rvAside" aria-label="按当日盈亏排列的个体"></aside>
+    <div id="rvBody" tabindex="0" aria-label="复盘报告" aria-live="polite"></div>
+  </div>
+</dialog>
+</body>
+</html>

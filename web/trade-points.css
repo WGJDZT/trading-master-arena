@@ -1,0 +1,104 @@
+/* 成交定位与分时回看 */
+.trade-link,.hero-nav .trade-link,.pt-history button{
+  color:#81e4fa;background:#0e2a3a;border:1px solid #265469;border-radius:7px;cursor:pointer;
+  font:inherit;line-height:1.5;padding:.27rem .6rem;white-space:nowrap}
+.trade-link:hover,.pt-history button:hover,.hero-nav .trade-link:hover{color:white;border-color:#37d6ef}
+.tape .trade-link{padding:.2rem .35rem;background:#102335;font-size:.925rem}
+.trade-link small{font-size:.81rem;color:#a3bedc}
+.tape tr:has(.trade-link){cursor:pointer}
+.tape tr:has(.trade-link):hover{background:#14293c}
+.pos-foot{align-items:center}
+.pos-foot .trade-link{margin-left:auto}
+.pt-history{display:flex;align-items:center;justify-content:flex-end;gap:.65rem;margin:.7rem 0 0;color:var(--sub);font-size:.925rem;flex-wrap:wrap}
+.pt-history [role=status]{margin-right:auto}
+.pt-history button:disabled{opacity:.45;cursor:default}
+html:has(#tradeDialog[open]){overflow:hidden}
+#tradeDialog{width:min(75rem,96vw);max-width:none;max-height:94dvh;overscroll-behavior:contain;
+  border:1px solid #334964;padding:0;border-radius:18px;background:#0d1727;color:var(--ink);
+  margin:auto;box-shadow:0 22px 95px #000a;font:1rem/1.5 var(--sans);font-variant-numeric:tabular-nums}
+#tradeDialog::backdrop{background:#020813cc;backdrop-filter:blur(4px)}
+#tradeDialog button,#tradeDialog select{cursor:pointer;border:1px solid var(--line2);
+  border-radius:8px;font-size:.9375rem;color:var(--sub);padding:.45rem .8rem;background:#142238}
+#tradeDialog button:hover,#tradeDialog select:hover{color:white;border-color:#48bcd8}
+#tradeDialog button[aria-pressed=true]{color:#98efff;border-color:#269eba;background:#0f3648}
+#tradeDialog button:disabled{opacity:.42;cursor:default}
+.pt-title{display:flex;align-items:center;gap:.8rem;position:sticky;top:0;background:#111f32;
+  padding:.85rem 1.25rem;border-bottom:1px solid #243850;z-index:3}
+.pt-title h2{font-size:1.16rem;line-height:1.4;margin:0}
+#ptAgent{color:var(--cyan);font-size:1.07rem;font-weight:600}
+#ptClose{margin-left:auto}
+#ptBody{padding:1rem 1.25rem 1.25rem}
+.pt-message{padding:4rem 1rem;line-height:2.8;text-align:center;color:var(--sub)}
+.pt-tools,.pt-switch,.pt-key,.pt-pages,.pt-rail-top,.pt-key span,#ptInfo>div{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.pt-tools{gap:.7rem;margin-bottom:1rem}
+.pt-jump,#ptPlayback,#ptZoom{display:flex;align-items:center;gap:.42rem;flex-wrap:wrap}
+#tradeDialog [hidden]{display:none!important}
+#ptPlayback,#ptZoom{margin:.2rem 0 .6rem;color:#b2c9df;font:.91rem var(--mono);
+  background:#101f33;border-radius:9px;padding:.4rem .55rem;min-height:2.8rem}
+#ptZoom{justify-content:flex-end}
+#ptRange{margin-right:auto}
+#ptClock{color:#9eeefe;min-width:3.2em;text-align:center}
+#tradeDialog #ptPlayback button,#tradeDialog #ptZoom button,#tradeDialog #ptSpeed{
+  padding:.32rem .55rem;min-height:2rem;font:.92rem var(--sans);white-space:nowrap}
+#tradeDialog #ptZoom #ptMore,#tradeDialog #ptZoom #ptLess{min-width:2.1rem;font-weight:600}
+#tradeDialog #ptPlayback #ptPlay{background:#10394a;border-color:#2e7589;color:#aff4ff}
+#ptSeek{flex:1 1 5rem;min-width:0;height:1.8rem;accent-color:#61dcf5;cursor:pointer;margin:0 .3rem}
+#ptPlot[data-mode="day"]{touch-action:pan-y;cursor:crosshair;user-select:none}
+#ptPlot[data-mode="day"]:active{cursor:grabbing}
+#ptCode{min-width:14rem;max-width:100%;margin-right:auto;color:white;font-weight:600}
+.pt-grid{display:grid;grid-template-columns:minmax(0,1fr) 16rem;gap:1rem}
+.pt-main,.pt-rail{min-width:0;background:#091424;border-radius:12px;border:1px solid #253752}
+.pt-main{padding:.85rem 1rem}
+.pt-key,.pt-rail-top,#ptHint{color:#a7bbd5;font-size:.9rem}
+.pt-key{gap:5px 1rem}
+.pt-key span:last-child{margin-left:auto;font-family:var(--mono)}
+.pt-rail-top{justify-content:space-between;padding:.75rem 1rem;border-bottom:1px solid var(--line)}
+.pt-rail-top b{color:var(--ink);font-size:1rem}
+#ptPlot{height:clamp(16rem,39vh,24rem);position:relative;outline-offset:2px;margin:.35rem 0 0}
+#ptPlot svg{display:block;overflow:visible;max-width:100%}
+#ptPlot:focus-visible{outline:1px dashed var(--cyan)}
+.pt-marker{cursor:pointer}
+.pt-marker:hover circle{stroke:#fff;stroke-width:2.5}
+#ptHint{margin:0 0 .7rem;line-height:1.6}
+#ptInfo{background:#121f33;border:1px solid #263b55;border-radius:9px;padding:.75rem 1rem}
+#ptInfo>div{gap:.3rem .75rem}
+#ptInfo time{margin-left:auto;color:var(--sub);font: .93rem var(--mono)}
+#ptInfo>div:nth-child(2){margin-top:.5rem;color:var(--dim);font-size:.94rem}
+#ptInfo b:not(.pt-side):not(.up):not(.down){color:var(--ink)}
+#ptInfo p{margin:.5rem 0 0;border-top:1px dashed var(--line2);padding-top:.45rem;color:var(--sub);overflow-wrap:anywhere}
+.pt-rail{display:flex;flex-direction:column}
+#ptRows{position:relative;overflow-y:auto;overscroll-behavior:contain;flex:1 0 0;padding:.45rem}
+#ptRows button{width:100%;display:flex;align-items:center;text-align:left;gap:.7rem;margin:0 0 .32rem;
+  padding:.59rem .65rem;font:.9rem/1.45 var(--mono);background:#101f33;border:1px solid transparent}
+#ptRows strong{display:block;font-size:1rem;color:var(--ink)}
+#ptRows small{font-size:.9rem;font-weight:400;color:#bbcae1}
+.pt-side{flex:none;display:inline-grid;place-items:center;width:1.42rem;height:1.42rem;border-radius:50%;font:bold .94rem var(--mono)}
+.pt-B{background:#ff7385;color:#200408}.pt-S{background:#38d7a1;color:#032218}
+.pt-pages{justify-content:space-evenly;padding:.45rem}
+@media(max-width:940px){
+  .pt-grid{grid-template-columns:minmax(0,1fr)}
+  #ptRows{flex:0 1 auto;max-height:14rem;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.35rem}
+  #ptRows button{margin:0}
+}
+@media(max-width:640px){
+  #tradeDialog{width:98vw;max-height:96dvh}
+  #ptBody,.pt-title,.pt-main,#ptInfo{padding:.6rem}
+  .pt-title{gap:.45rem}.pt-title h2,#ptAgent{font-size:1rem}
+  #ptCode{min-width:0;width:100%}
+  .pt-jump{order:2;flex-basis:100%;margin-top:.25rem}
+  #tradeDialog .pt-jump button{flex:1;min-height:2.15rem}
+  #ptPlayback,#ptZoom{gap:.28rem;padding:.35rem}
+  #ptSeek{order:1;flex-basis:100%;height:1.6rem}
+  #ptSpeed{margin-left:auto}
+  #ptRange{font-size:.82rem}
+  #ptZoom{justify-content:center}
+  #tradeDialog button,.pt-tools{font-size:.9rem}
+  #tradeDialog button{padding:.35rem .48rem}
+  .pt-tools,.pt-switch{gap:.32rem}
+  .pt-key{column-gap:.7rem}
+  #ptPlot{height:260px}
+  #ptInfo time,.pt-key span:last-child{margin-left:0}
+  .pt-grid{gap:.55rem}
+  .pt-key span:last-child{width:100%}
+  #ptRefresh{margin-left:auto}
+}

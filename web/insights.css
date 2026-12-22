@@ -1,0 +1,49 @@
+/* 复盘与资金图使用主界面字号，窄屏仅在表格内部横向滚动。 */
+.fund-nav,.fund-options,.fund-ohlc,.study-flags,.trade-score{display:flex;align-items:center;flex-wrap:wrap;gap:9px 14px}
+.fund-nav{justify-content:space-between;margin:3px 0 12px}
+.fund-nav .tabs{margin:0}
+.fund-nav .tabs button{font-size:.96rem;line-height:1.45}
+.fund-nav select,.fund-nav input{font:inherit;color:var(--ink);min-width:0;max-width:100%;padding:6px 8px;border:1px solid var(--line2);border-radius:7px;background:#132136}
+.fund-plot{min-width:0}
+.fund-options[hidden],.fund-plot[hidden],#chart[hidden],#dtCurve[hidden],#legend[hidden]{display:none}
+.fund-ohlc{font: .92rem/1.5 var(--mono);color:var(--sub);padding:7px 10px;background:#0d1729;border-radius:8px;gap:5px 12px}
+.fund-ohlc strong{color:var(--cyan)}
+.fund-ohlc b,.study-tiles strong{color:var(--ink)}
+.fund-plot svg{cursor:crosshair;touch-action:pan-y}
+.fund-foot,.fund-empty,.study-note,.study-details,.study-tiles span,.study-change,.pos-plan,.trade-score{font-size:.94rem;line-height:1.6;color:var(--sub)}
+.fund-empty{display:grid;place-items:center;min-height:210px}
+.fund-foot i{color:var(--gold);font-size:.8rem}
+.study-details{border-top:1px solid var(--line2);margin-top:16px;padding-top:12px}
+.study-details summary{font-weight:600;cursor:pointer;color:var(--ink)}
+.study-details summary span{color:var(--dim);font-weight:400;margin-left:10px}
+.study-details[open] summary{margin-bottom:10px}
+.study-tiles,.study-split{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.study-split{grid-template-columns:repeat(2,minmax(0,1fr))}
+.study-tiles>div{display:grid;gap:6px;padding:15px;background:rgba(56,119,177,.085);border:1px solid var(--line);border-radius:12px}
+.study-tiles small,.study-change small,.pos-plan small,.trade-score small,.study-flags small{color:var(--dim);font-size:.9rem}
+.study-tiles strong{font:600 clamp(1.12rem,1.6vw,1.55rem) var(--mono);overflow-wrap:anywhere}
+.study-flags{margin:8px 0 14px}
+.study-flags span{color:#fed580;background:rgba(237,164,45,.08);border:1px solid rgba(237,164,45,.2);border-radius:8px;padding:5px 9px;font-size:.93rem}
+.study-scroll{max-height:410px}
+.study-scroll td,.study-scroll th{white-space:nowrap;font-size:.94rem}
+.study-cost>div,.study-change,.pos-plan{border-top:1px solid var(--line);padding:9px 0}
+.study-cost>div{display:flex;justify-content:space-between;gap:12px;color:var(--sub)}
+.study-cost b{color:var(--ink);font-family:var(--mono)}
+.study-calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin:12px 0}
+.study-calendar>span{text-align:center;color:var(--dim)}
+.study-calendar>div{padding:8px;border-radius:9px;display:flex;flex-direction:column;gap:6px;background:rgba(150,177,218,.05)}
+.study-calendar small{font-size:.875rem;color:var(--sub)}
+.study-calendar b{font:.91rem var(--mono);overflow-wrap:anywhere}
+.study-calendar .up{background:var(--up-bg)}
+.study-calendar .down{background:var(--down-bg)}
+.study-change{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:12px}
+.study-change small{display:block}
+.study-change p{margin:0}
+.pos-plan{display:grid;gap:4px;margin-top:10px}
+.pos-plan b{color:var(--ink);font-family:var(--mono)}
+.trade-score{padding:8px 0 2px;border-top:1px solid var(--line);margin-top:8px;gap:4px 12px}
+.trade-score b{color:var(--cyan)}
+#perfBody p{margin:10px 0}
+@media(max-width:1180px){.study-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.study-split,.study-change{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:840px){.study-calendar{grid-template-columns:repeat(5,minmax(0,1fr))}.study-calendar>span:nth-child(6),.study-calendar>span:nth-child(7){display:none}.study-calendar>div{padding:5px}}
+@media(max-width:600px){.study-calendar{display:flex;flex-wrap:wrap}.study-calendar>span{display:none}.study-calendar>div{flex:1 1 110px;padding:9px}.study-tiles{gap:6px}.study-tiles>div{padding:9px}.study-tiles span{font-size:.9rem}.fund-ohlc{display:grid;grid-template-columns:1fr 1fr}.fund-ohlc strong,.fund-ohlc span:last-child{grid-column:1/-1}.agent-tabs button[data-t="quality"]{grid-column:1/-1}}

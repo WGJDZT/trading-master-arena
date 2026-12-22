@@ -1,0 +1,24 @@
+/* 仅在展开资金曲线存档时挂载竞速面板。 */
+#replayList>.replay-day{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:14px 0}
+#replayList>.replay-day>span{flex:1 0 min(100%,19rem)}
+#replayList .btn[aria-expanded="true"]{background:#183b40;color:#86eed9;border-color:#2e756e}
+.race-panel{flex-basis:100%;min-width:0;padding:14px;background:#0a1425;border:1px solid var(--line);border-radius:16px}
+.race-chart{width:100%;display:block;margin:12px 0 8px}
+.race-controls,.race-actions{display:flex;align-items:center;gap:14px}
+.race-actions{justify-content:space-between;margin:16px 0 8px}
+.race-seek{min-width:40px;flex:1;accent-color:#70f1cb;cursor:pointer}
+.race-caption{font-size:.94rem;color:#b2c3d9;line-height:1.6}
+.race-board{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:5px 12px;list-style:none;padding:0;margin:10px 0}
+.race-board li{display:grid;grid-template-columns:2ch 1fr auto 3ch;align-items:center;gap:7px;min-width:0;padding:4px 8px;border-left:4px solid var(--race-color);background:#121e30;color:#e3edf9;font-variant-numeric:tabular-nums}
+.race-board .race-first{background:#153631;color:#99f2d9}
+.race-board em{text-align:right;font-size:.875rem;font-style:normal;color:#b4c8e2}
+.race-up{color:#ff8a94}.race-down{color:#64dfb1}
+.race-script{display:block;box-sizing:border-box;width:100%;resize:vertical;background:#101e32;color:#d6e3f4;border-radius:10px;border:1px solid var(--line);padding:12px;font:inherit;line-height:1.7}
+@media(max-width:600px){
+  #replayList>.replay-day>span{flex-basis:100%}
+  #replayList>.replay-day>.btn{flex:1 0 42%}
+  .race-panel{padding:8px}
+  .race-controls{gap:6px}
+  .race-board li{gap:4px;padding:5px;font-size:.9rem}
+  #replayList .race-board span{overflow-wrap:anywhere;font-size:.9rem}
+}
