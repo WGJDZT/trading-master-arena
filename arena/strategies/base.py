@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from ..market import Quote
@@ -71,6 +71,8 @@ class Decision:
     thought: str = ""                     # 心跳思考
     detail: str = ""                      # 心跳附加
     code_tag: str = ""                    # 逐仓评估时的持仓标记（心跳展示用）
+    strength: int = field(default=50, kw_only=True)  # 通过准入后的信号强度
+    rank: int = field(default=1, kw_only=True)       # 该轮有卖一的候选顺位
 
 
 class Strategy:

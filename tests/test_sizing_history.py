@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arena import reporting, store
+from arena import reporting, sizing, store
 from arena.account import Account, Fill
 from arena.config import INITIAL_CENTS
 
@@ -20,15 +20,35 @@ class SizingHistoryTests(unittest.TestCase):
         self.acct = Account(day="2026-12-21")
         self.cache = reporting.Reader()
 
-    def fill(self, code, side, amount, qty=100, fee=0, stamp=0, impact=0, pnl=None):
+    def fill(self, code, side, amount, qty=100, fee=0, stamp=0, impact=0, pnl=None, reason="测试"):
         self.acct.seq += 1
         n = self.acct.seq
         store.write_fill(self.db, Fill(
             n, n, self.acct.day, code, code, side, amount * 10 // qty, qty, amount,
-            fee, stamp, impact, pnl, 0, "测试", "test"))
+            fee, stamp, impact, pnl, 0, reason, "test"))
 
     def history(self):
         return reporting.sizing_history(self.db, cache=self.cache, seq=self.acct.seq)
+
+    def test_band_uses_first_open_only_and_does_not_count_symbol_twice(self):
+        self.fill("A", "买入", 20000, qty=200, reason="策略信号 · 开仓强度 86/100 · 第1顺位")
+        self.fill("A", "卖出", 11000)
+        self.fill("A", "买入", 10000, reason="做T回补")
+        self.assertNotIn("bands", self.history())
+        self.fill("A", "卖出", 21000, qty=200)
+        self.fill("B", "买入", 10000, reason="另一信号 · 开仓强度 75/100 · 第2顺位")
+        self.fill("B", "卖出", 11000)
+        self.fill("C", "买入", 10000, reason="旧版信号")
+        self.fill("C", "卖出", 9000)
+        self.assertEqual(self.history(), reporting.sizing_history(self.db))
+        hist = self.history()
+        self.assertEqual(hist["bands"]["强"]["trades"], 2)
+        policy = sizing.plan(hist, INITIAL_CENTS, INITIAL_CENTS, 0, code="A", strength=86)
+        self.assertEqual((policy["symbol_trades"], policy["band_trades"]), (1, 1))
+        self.assertEqual(policy["adjusted_bp"], (1*81 + 8*(9+8*4))*10000//729)
+        other = sizing.plan(hist, INITIAL_CENTS, INITIAL_CENTS, 0, code="X", strength=85)
+        self.assertEqual(other["band_trades"], 2)
+        self.assertEqual(other["adjusted_bp"], (2*9 + 8*4)*10000//90)
 
     def dashboard(self):
         return self.cache.read(self.db, self.acct, INITIAL_CENTS, self.acct.day, [],

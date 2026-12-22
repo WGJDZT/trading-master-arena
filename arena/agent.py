@@ -11,7 +11,7 @@ import time
 from copy import deepcopy
 from datetime import datetime
 
-from . import clock, databank, market, reporting, sizing, store, universe
+from . import clock, databank, market, reporting, sizing, sizing_signal, store, universe
 from .config import (AgentSpec, CLOSE_SETTLE, FOCUS_TOP, HEARTBEAT_SECONDS, LOT,
                      MARKET_ETF, MAX_POSITIONS, REVIEW_ENABLED, REVIEW_MINUTE,
                      STOCK_POOL, TICK_SECONDS)
@@ -89,7 +89,7 @@ class Agent:
     # ---------- 当日候选备案池（只读记录，不改变任何交易行为） ----------
     def watchlist_snapshot(self) -> dict:
         """巡检用只读快照：按评分降序的当日候选短名单。"""
-        rows = sorted(self.watchlist.values(), key=lambda r: (-r["score"], -r["hits"], r["code"]))
+        rows = sorted(self.watchlist.values(), key=lambda r: (-r["strength"], -r["hits"], r["code"]))
         return dict(day=self.watchlist_day, count=len(rows), top=rows[:20])
 
     def _watchlist_roll(self, day: str) -> None:
@@ -104,21 +104,13 @@ class Agent:
             return
         prev = self.watchlist.get(d.code)
         score = 1 + min(9, (getattr(q, "amount", 0) or 0) // 1_000_000_000)  # 成交额十亿计一档，1~10
-        if prev:
-            prev["hits"] += 1
-            prev["last_m"] = m
-            prev["score"] = max(prev["score"], score)
-            if d.reason:
-                prev["reason"] = d.reason
-            if d.thought:
-                prev["thought"] = d.thought
-        else:
-            self.watchlist[d.code] = dict(
-                code=d.code, name=getattr(q, "name", "") or d.code,
-                reason=d.reason or "", theme=d.theme or "", thought=d.thought or "",
-                hits=1, first_m=m, last_m=m, score=score,
-                last=min(q.last, 999999999) if hasattr(q, "last") else 0,
-                chg_bp=round((q.last / max(1, q.prev) - 1) * 10000) if hasattr(q, "prev") else 0)
+        # 同一条备案整体替换，确保读端的信号强度、顺位和价格来自同一轮。
+        self.watchlist[d.code] = dict(
+            code=d.code, name=getattr(q, "name", "") or d.code,
+            reason=d.reason or "", theme=d.theme or "", thought=d.thought or "",
+            hits=prev["hits"]+1 if prev else 1, first_m=prev["first_m"] if prev else m,
+            last_m=m, score=score, strength=d.strength, rank=d.rank if q.ask else 0,
+            last=q.last, chg_bp=round((q.last / max(1, q.prev) - 1) * 10000))
 
     def _publish_watch(self, now, version, batch):
         """每笔出场和回补都展示，新仓只展示第一轮首选。None 指未进入撮合。"""
@@ -131,10 +123,12 @@ class Agent:
             if isinstance(result, Fill):
                 outcome, note, price, qty = "成交", "", result.price, result.qty
             elif result is None:
-                outcome, note, price, qty = "仅候选", "无新仓名额，仅备案", 0, 0
+                outcome, price, qty = "仅候选", 0, 0
+                note = "无卖一报价，仅备案" if not d.rank else "无新仓名额，仅备案"
             else:
                 outcome, note, price, qty = "未成交", result, 0, 0
-            item = dict(code=d.code, side=d.action, entry=entry, reason=d.reason,
+            item = dict(code=d.code, side=d.action, entry=entry,
+                        reason=result.reason if isinstance(result, Fill) else d.reason,
                         outcome=outcome, note=note, price=price, qty=qty)
             if entry:
                 first = item
@@ -240,12 +234,14 @@ class Agent:
             if pos and row["ts"] >= pos.buy_ts:
                 strategy.on_fill(Fill(**dict(row)))
 
-    def _entry_plan(self, frame, code=""):
+    def _entry_plan(self, frame, code="", strength=50, rank=1):
         account = self.account
         history = reporting.sizing_history(self.db, cache=self._sizing_reader, seq=account.seq)
         trend = isinstance(self.strategy, TrendT)
         return sizing.plan(history, account.marked_equity(frame), account.cash,
                            len(account.positions), trend=trend, code=code,
+                           strategy=sizing.profile(self.spec.strategy, self.strategy.params),
+                           strength=strength, rank=rank,
                            cover=self.strategy.cover_reserve() if trend else 0)
 
     def _calendar(self) -> tuple[bool | None, str]:
@@ -381,8 +377,8 @@ class Agent:
         出场与入场严格分开：出场轮只看已有持仓，入场轮看不到任何持仓，
         这样每个策略仍能沿用「有仓管仓 / 无仓选股」的既有分支。
 
-        保留策略原有排序和扫描范围。个体按已平仓历史限制新仓数，超额候选
-        只备案。既有仓位即使超出新限额，也继续按原条件办理卖出和做 T。
+        先由策略筛选，再用候选强度和已平仓历史决定金额。超额候选只备案。
+        既有仓位继续按原条件办理卖出和做 T。
         """
         out: list[Decision] = []
         # ① 逐仓出场：对当前每个持仓单独跑一次策略
@@ -401,20 +397,37 @@ class Agent:
         policy = self._entry_plan(frame)
         room = policy["room"]
         picked: set[str] = set(self.account.positions)
-        rounds = max(1, MAX_POSITIONS - len(picked)) if room else 1
-        for i in range(rounds):
-            free = {c: q for c, q in focus.items() if c not in picked}
+        rounds = max(1, MAX_POSITIONS - len(picked)) if room and (policy["available"] or out) else 1
+        rank = 0
+        unquoted = None
+        for i in range(rounds + 1):
+            # 无卖一的首个候选只备案，再从有报价的集合补一轮，不能挤掉最后的空位。
+            if i == rounds and (not unquoted or rank >= room or not policy["available"]):
+                break
+            free = {c: q for c, q in focus.items()
+                    if c not in picked and (unquoted is None or q.ask > 0)}
             if not free:
                 break
             ctx = self._context(now, day, m, free, bars, perf, entry_only=True)
             d = self.strategy.decide(ctx)
             if d.action == "买入" and d.code:
                 # 备案记录：候选入池，与是否实际买入无关
-                self._watchlist_add(d, free.get(d.code) or frame.get(d.code), m)
+                q = free.get(d.code) or frame.get(d.code)
+                d.strength = sizing_signal.strength(self.spec.strategy, ctx, d.code)
+                if q and q.ask > 0:
+                    rank += 1
+                    d.rank = rank
+                else:
+                    d.rank = 0
+                    unquoted = unquoted or d
+                self._watchlist_add(d, q, m)
                 if i == 0 and not room and self._watch_batch is not None:
                     self._watch_batch.append((d, None))
-                if i < room:                 # 仍有空位才真正下单
+                if 1 <= d.rank <= room:
                     out.append(d)
+                elif not d.rank:
+                    if observations is not None:
+                        observations.append(f"{d.code} 无卖一报价，仅备案")
                 elif observations is not None:
                     observations.insert(0, f"新仓上限 {policy['limit']} 只，{d.code} 仅列入候选")
                 picked.add(d.code)           # 同帧不再重复选同一只
@@ -426,6 +439,8 @@ class Agent:
                 if observations is not None and (d.thought or d.reason):
                     observations.insert(0, d.thought or d.reason)
                 break                        # 观望：候选里再无合格标的，保持闲置
+        if room and not rank and unquoted and self._watch_batch is not None:
+            self._watch_batch.append((unquoted, None))
         return out
 
     def _context(self, now, day, m, focus, bars, perf, view="", entry_only=False) -> Context:
@@ -495,15 +510,19 @@ class Agent:
                     if held:
                         return "已持有，不重复开仓"
                     # 本帧的卖出、回补和前几笔开仓都会改变可用资金及持仓数量。
-                    policy = self._entry_plan(frame, d.code)
+                    policy = self._entry_plan(frame, d.code, d.strength, d.rank)
                     if not policy["room"]:
                         return f"已达新仓上限 {policy['limit']} 只"
                     budget = policy["budget"]
                     if not budget:
                         return "现金未超过预留目标，新仓预算 0.00 元"
-                    d.thought = (f"{d.code} 新仓预算 {budget/100:,.2f} 元，"
-                                 f"调整胜率 {policy['adjusted_bp']/100:.2f}% · {d.thought or d.reason}")
-                f = account.buy(now, q, d.reason, self.strategy.name, budget=budget,
+                    d.thought = (f"{d.code} 强度 {d.strength}/100 · 调整胜率 {policy['adjusted_bp']/100:.2f}% · "
+                                 f"新仓预算 {budget/100:,.2f} 元 · {d.thought or d.reason}")
+                reason = d.reason
+                if not trend:
+                    reason += (f" · 开仓强度 {d.strength}/100 · 第{policy['rank']}顺位"
+                               f" · 目标 {policy['weight_bp']/100:.2f}%")
+                f = account.buy(now, q, reason, self.strategy.name, budget=budget,
                                 allow_add=trend, stamp_exempt=self.t0, **options)
                 if not f:
                     if not trend and len(account.positions) >= MAX_POSITIONS:
@@ -680,6 +699,7 @@ class Agent:
                     cached = self._report_cover = (key, view.cover_reserve())
                 cover = cached[1]
             report["sizing"] = sizing.plan(history, equity, acct.cash, len(acct.positions),
+                                           strategy=sizing.profile(self.spec.strategy, self.strategy.params),
                                            trend=is_trend, cover=cover)
         return dict(id=self.spec.id, name=self.spec.name, strategy=self.strategy.name,
                     strategy_key=self.spec.strategy, strategy_version=self.strategy.version,

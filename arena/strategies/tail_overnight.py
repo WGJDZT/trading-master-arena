@@ -70,7 +70,7 @@ class TailOvernight(Strategy):
                             "未找到站上当日均价的标的")
         cands.sort()
         _, code, q, pir, strength = cands[0]
-        return Decision("买入", code, "尾盘相对均价强势，全仓建仓", "尾盘买入",
+        return Decision("买入", code, "尾盘相对均价强势", "尾盘买入",
                         f"{code} {q.last/1000:.3f}，均价 {q.vwap/1000:.3f}，"
                         f"强势 +{strength}bp，日内分位 {pir*100:.0f}%",
                         f"次日目标 {q.ask*(10000+p['target_bp'])//10000/1000:.3f} · "

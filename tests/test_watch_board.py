@@ -218,16 +218,21 @@ class WatchBoardTests(unittest.TestCase):
         self.assertEqual((missing["stage"], missing["at"], missing["price"]), ("仅候选", 0, 0))
         self.assertIn("卖一", missing["note"])
         self.frame(self.quote(self.a))
-        self.buy(agent, self.b, self.now, budget=28000000)
+        self.buy(agent, self.b, self.now, budget=30000000)
         no_cash = self.board.get("dragon")["entry"]
         self.assertEqual((no_cash["stage"], no_cash["at"]), ("仅候选", 0))
-        self.assertIn("预算", no_cash["note"])
-        for n in range(4):
-            self.buy(agent, str(600001 + n), self.now, budget=300000)
+        self.assertIn("一手", no_cash["note"])
+        self.assertTrue(store.verify(agent.db))
+
+    def test_full_portfolio_has_no_new_slot(self):
+        full = self.agent("dragon")
+        self.frame(self.quote(self.a))
+        for n in range(10):
+            self.buy(full, str(600001 + n), self.now, budget=300000)
         no_room = self.board.get("dragon")["entry"]
         self.assertEqual((no_room["stage"], no_room["at"]), ("仅候选", 0))
         self.assertIn("名额", no_room["note"])
-        self.assertTrue(store.verify(agent.db))
+        self.assertTrue(store.verify(full.db))
 
     def test_same_frame_actual_first_overrides_reselection_then_expires(self):
         a = self.agent("dragon")
@@ -251,13 +256,24 @@ class WatchBoardTests(unittest.TestCase):
         self.assertFalse(self.board.get("dragon")["fills"])
         self.assertEqual(a.account.seq, 2)
 
-    def test_rejected_first_keeps_reason_not_a_fill(self):
+    def test_sealed_quote_only_recorded_as_candidate(self):
         a = self.agent("dragon")
         self.frame(self.quote(self.a, ask=0))
         self.tick(a)
         row = self.board.get("dragon")
-        self.assertEqual(row["entry"]["stage"], "未成交")
+        self.assertEqual(row["entry"]["stage"], "仅候选")
         self.assertEqual((row["entry"]["at"], row["entry"]["price"]), (0, 0))
         self.assertIn("卖一", row["entry"]["note"])
         self.assertFalse(row["fills"])
         self.assertEqual(a.account.seq, 0)
+
+    def test_rejected_first_keeps_reason_not_a_fill(self):
+        a = self.agent("dragon")
+        self.buy(a, self.b, self.now, budget=30000000)
+        self.frame(self.quote(self.a))
+        self.tick(a)
+        row = self.board.get("dragon")
+        self.assertEqual(row["entry"]["stage"], "未成交")
+        self.assertIn("一手", row["entry"]["note"])
+        self.assertFalse(row["fills"])
+        self.assertEqual(a.account.seq, 1)

@@ -50,11 +50,12 @@ class DragonBoard(Strategy):
                         streak += 1
                     else:
                         break
-                board.append((streak, chg, code, q))
+                # 同样符合入场条件时优先有卖一的标的。封死的票仍可备案，不能挤掉可成交的票。
+                board.append((q.ask > 0, streak, chg, code, q))
         if not board:
             return Decision("观望", "", "无强势涨停标的", "打板监测", "未发现符合条件标的")
         board.sort(reverse=True)
-        _, chg, code, q = board[0]
+        _, _, chg, code, q = board[0]
         return Decision("买入", code, f"涨停接力，涨幅 {chg/100:.1f}%", "打板买入",
                         f"{code} 现价 {q.last/1000:.3f}，封板强度 {chg/100:.2f}%",
                         f"次日失效线 {q.ask*(10000+p['stop_bp'])//10000/1000:.3f}")

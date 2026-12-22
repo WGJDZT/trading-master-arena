@@ -8,7 +8,7 @@ from datetime import datetime
 from threading import Lock
 import time
 
-from . import clock, databank, reporting, sizing, store, watch_exit, watch_picker
+from . import clock, databank, reporting, sizing, sizing_signal, store, watch_exit, watch_picker
 from .account import Account
 from .config import LOT, TICK_SECONDS
 from .strategies import Context
@@ -77,8 +77,10 @@ def _select(ctx, key, rows, cooldown, history, trend, mode, schedule, due):
     if not q or not q.valid(ctx.now):
         return None, pick["reason"] or "暂无合格候选"
     cover = trend.cover_reserve() if trend else 0
-    policy = sizing.plan(history, ctx.account.marked_equity(ctx.quotes), ctx.account.cash,
-                         len(ctx.account.positions), trend=bool(trend), cover=cover, code=q.code)
+    policy = sizing.plan(history, ctx.account.marked_equity(ctx.quotes), ctx.account.cash, len(ctx.account.positions),
+                         strategy=sizing.profile(key, ctx.params),
+                         strength=sizing_signal.strength(key, ctx, q.code),
+                         trend=bool(trend), cover=cover, code=q.code)
     block = _block(q, ctx.account, policy)
     at = 0
     if mode == "history":

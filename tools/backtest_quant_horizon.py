@@ -6,7 +6,7 @@ import hashlib
 import json
 import sqlite3
 import sys
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from contextlib import closing
 from datetime import date
 from pathlib import Path
@@ -14,7 +14,7 @@ from statistics import mean
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from arena import config, databank, quant, sizing
+from arena import config, databank, quant, sizing, sizing_signal
 from arena.account import Account, charges, money
 from arena.strategies.quant_holding import DailyReview, WINDOWS
 
@@ -52,14 +52,15 @@ class Book:
         self.cash = self.peak = config.INITIAL_CENTS
         self.drawdown = self.fees = 0
         self.positions = {}
-        self.stats = dict(wins=0, trades=0, symbols={})
+        self.samples = deque(maxlen=sizing.WINDOW)
+        self.wins = 0
         self.causes = Counter()
         self.ages = []
 
     def equity(self):
         return self.cash + sum(money(p["mark"], p["qty"]) for p in self.positions.values())
 
-    def step(self, index, today, picks, review):
+    def step(self, index, today, picks, review, engine, day, bars):
         # 只在开盘取样，先复核旧持仓再选新仓；同一开盘不往返，T+1。
         held = set(self.positions)
         for code in sorted(held):
@@ -82,16 +83,20 @@ class Book:
             self.fees += fee
             self.cash += gross - fee
             profit = gross - fee - pos["basis"]
-            for s in (self.stats, self.stats["symbols"].setdefault(code, dict(wins=0, trades=0))):
-                s["trades"] += 1
-                s["wins"] += profit > 0
+            self.samples.append((code, profit > 0, pos["band"]))
+            self.wins += int(profit > 0)
             self.causes[cause] += 1
             self.ages.append(age)
             del self.positions[code]
+        rank = 0
+        stats = sizing.summarize(self.samples)
         for code in picks:
             if code in held or code not in today or not today[code]["open"]:
                 continue
-            plan = sizing.plan(self.stats, self.equity(), self.cash, len(self.positions), code=code)
+            rank += 1
+            strength = sizing_signal.daily_strength(engine, day, bars, code, PAIR)
+            plan = sizing.plan(stats, self.equity(), self.cash, len(self.positions), code=code,
+                               strategy=engine, strength=strength, rank=rank)
             if not plan["room"]:
                 break
             px = today[code]["open"]
@@ -102,7 +107,7 @@ class Book:
             fee = sum(charges("买入", amount))
             self.fees += fee
             self.cash -= amount + fee
-            self.positions[code] = dict(entry=index, basis=amount+fee, qty=qty,
+            self.positions[code] = dict(entry=index, basis=amount+fee, qty=qty, band=sizing.band(strength),
                                         cost=(amount+fee)*10//qty, mark=px)
         for code, pos in self.positions.items():
             if code in today and today[code]["close"]:
@@ -114,7 +119,7 @@ class Book:
     def result(self):
         return dict(net=round((self.equity() - config.INITIAL_CENTS) / 100, 2),
                     fees=round(self.fees / 100, 2), dd_pct=round(100 * self.drawdown, 3),
-                    closed=len(self.ages), wins=self.stats["wins"], held=len(self.positions),
+                    closed=len(self.ages), wins=self.wins, held=len(self.positions),
                     review=self.causes["review"], mean_age=round(mean(self.ages), 2) if self.ages else None)
 
 
@@ -147,8 +152,8 @@ def simulate(days, start, split, engines=ENGINES, pair_immediate=False):
                 signals[key, phase] += bool(picks)
                 cls = ImmediatePairReview if pair_immediate and key == "qpair" else DailyReview
                 review = cls(engine, day, bars, PAIR if key == "qpair" else None)
-                books[key, phase, "base"].step(index, today, picks, None)
-                books[key, phase, "dynamic"].step(index, today, picks, review)
+                books[key, phase, "base"].step(index, today, picks, None, engine, day, bars)
+                books[key, phase, "dynamic"].step(index, today, picks, review, engine, day, bars)
         # 所有当日交易完成后才发布当日收盘、成交量和次日的活跃池。
         for code, bar in today.items():
             if bar["close"] > 0:

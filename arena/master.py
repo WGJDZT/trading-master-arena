@@ -17,7 +17,7 @@ from .config import (BARS_COVERAGE, FOCUS_TOP, HEARTBEAT_SECONDS, INITIAL_CENTS,
                      LIMIT_BP, MAX_POSITIONS, STOCK_POOL, TICK_SECONDS, URL)
 from .strategies import describe, param_label
 
-VERSION = "1.21"
+VERSION = "1.22"
 REFRESH_MS = 4.0               # 上位机巡检间隔（秒），与 web/app.js 保持一致
 
 # 排名行只需要这些字段。v1.2 把 4 份「完整个体快照」塞进 rankings，
@@ -581,11 +581,15 @@ class Master:
                     for row in watch["top"]:
                         plan = sizing.plan(history, d["equity"], d["cash"], d["positions"],
                                            trend=a.spec.strategy == "trend_t",
+                                           strategy=sizing.profile(a.spec.strategy, a.strategy.params),
+                                           strength=row["strength"], rank=row["rank"],
                                            cover=d["sizing"]["cover"], code=row["code"])
                         held = row["code"] in raw.get("positions", {})
                         row.update(symbol_trades=plan["symbol_trades"], symbol_wins=plan["symbol_wins"],
                                    adjusted_bp=plan["adjusted_bp"], held=held,
-                                   budget=0 if held else plan["budget"])
+                                   band_wins=plan["band_wins"], band_trades=plan["band_trades"],
+                                   weight_bp=plan["weight_bp"] if row["rank"] else 0,
+                                   budget=0 if held or not row["rank"] else plan["budget"])
                 d["watchlist"] = watch
             if tab == "rules":
                 d["params_explained"] = [

@@ -47,12 +47,12 @@ class WatchCaptureTest(unittest.TestCase):
 
     def test_first_entry_only_then_blocked_and_idle(self):
         a = self.agent()
-        frame = {str(c): self.quote(str(c)) for c in range(600001, 600009)}
+        frame = {str(c): self.quote(str(c)) for c in range(600001, 600011)}
         with patch.object(a.strategy, "decide", wraps=a.strategy.decide) as decide:
             self.tick(a, frame)
             self.assertEqual(decide.call_count, len(frame))  # 首选之外仍按原轮次选股
         trades = list(a.db.execute("SELECT * FROM fills ORDER BY id"))
-        self.assertEqual(len(trades), 5)
+        self.assertEqual(len(trades), 10)
         saved = a.watch_event
         self.assertIs(a.watch_filled, saved)
         self.assertEqual(saved["version"], a.quotes.frame_version)
@@ -65,10 +65,11 @@ class WatchCaptureTest(unittest.TestCase):
 
         self.tick(a, frame, new=False)
         self.assertIs(a.watch_event, saved)
+        frame["600011"] = self.quote("600011")
         self.tick(a, frame)
         blocked = a.watch_event
         only, = blocked["items"]
-        self.assertEqual(only["code"], "600006")
+        self.assertEqual(only["code"], "600011")
         self.assertEqual((only["entry"], only["outcome"], only["price"], only["qty"]),
                          (True, "仅候选", 0, 0))
         self.assertIn("备案", only["note"])
@@ -76,16 +77,17 @@ class WatchCaptureTest(unittest.TestCase):
         self.assertEqual(first["outcome"], "成交")
         self.tick(a, {})
         self.assertIs(a.watch_event, blocked)
-        self.assertEqual(a.account.seq, 5)
+        self.assertEqual(a.account.seq, 10)
 
-    def test_rejection_is_not_a_fill_and_manual_calls_are_not_published(self):
+    def test_no_ask_is_only_recorded_and_manual_calls_are_not_published(self):
         a = self.agent()
         bad = replace(self.quote("600002"), ask=0)
         self.tick(a, {bad.code: bad})
         event = a.watch_event
         item, = event["items"]
         self.assertEqual((item["outcome"], item["note"], item["price"], item["qty"]),
-                         ("未成交", "无卖一报价", 0, 0))
+                         ("仅候选", "无卖一报价，仅备案", 0, 0))
+        self.assertFalse(a.last_decisions)
         self.assertIsNone(a.watch_filled)
         frame = {"600003": self.quote("600003")}
         a._execute_all(self.now, [Decision("买入", "600003")], frame)

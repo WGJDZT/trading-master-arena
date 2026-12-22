@@ -120,7 +120,7 @@ class LimitDownBounce(Strategy):
                             "未出现跌停开板或深跌后企稳的票")
         picks.sort(reverse=True)
         _, code, q, drop, rebound, touched = picks[0]
-        return Decision("买入", code, "跌停开板/深跌企稳，全仓反核", "反核买入",
+        return Decision("买入", code, "跌停开板/深跌企稳", "反核买入",
                         f"{code} {q.last/1000:.3f}，{p['drop_days']}日跌幅 {drop/100:.2f}%，"
                         f"自低点反弹 {rebound:.0f}bp{' · 曾触跌停' if touched else ''}",
                         f"目标 {q.ask*(10000+p['target_bp'])//10000/1000:.3f} · "

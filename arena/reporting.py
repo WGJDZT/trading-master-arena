@@ -5,8 +5,8 @@ from collections import Counter, deque
 from dataclasses import dataclass, replace
 
 from .config import INITIAL_CENTS
+from . import sizing
 
-_SIZING_WINDOW = 50
 
 
 @dataclass
@@ -18,6 +18,7 @@ class _Holding:
     sold: int = 0
     volume: int = 0
     realized: int = 0
+    entry_band: str = ""
 
 
 class _Executions:
@@ -28,7 +29,7 @@ class _Executions:
         # 流水只追加。复制上一份状态后再重放新增记录，不修改并发读取中的旧快照。
         self.fills = deque(previous.fills if previous else (), maxlen=limit)
         self.trips = deque(previous.trips if previous else (), maxlen=trip_limit)
-        self.samples = deque(previous.samples if previous else (), maxlen=_SIZING_WINDOW)
+        self.samples = deque(previous.samples if previous else (), maxlen=sizing.WINDOW)
         self.wins = previous.wins.copy() if previous else Counter()
         self.losses = previous.losses.copy() if previous else Counter()
         self.counts = previous.counts.copy() if previous else Counter()
@@ -56,6 +57,11 @@ class _Executions:
             fees = f["fee"] + f["stamp"] + f["impact"]
             if f["side"] == "买入":
                 p = positions.setdefault(code, _Holding(f["ts"]))
+                if not p.qty:
+                    # 仅新开仓附带强度。做 T 回补不能替换最初的入场特征。
+                    score = (f.get("reason") or "").rpartition(" · 开仓强度 ")[2].partition("/100")[0]
+                    if score.isdecimal() and len(score) <= 3 and int(score) <= 100:
+                        p.entry_band = sizing.band(int(score))
                 p.qty += qty
                 p.volume += qty
                 p.basis += f["amount"] + fees
@@ -75,7 +81,7 @@ class _Executions:
             if p.qty == 0:
                 positions.pop(code)
                 (self.wins if p.realized > 0 else self.losses)[f["day"]] += 1
-                self.samples.append((code, p.realized > 0))
+                self.samples.append((code, p.realized > 0, p.entry_band))
                 trip = dict(
                     id=f["id"], code=code, name=f["name"], entry=p.entry, exit=f["ts"],
                     qty=p.volume, buy=round(p.bought * 10 / p.volume),
@@ -85,13 +91,7 @@ class _Executions:
 
     def sizing_history(self) -> dict:
         """个体最近 50 次完整平仓内分标的统计。持平计入样本，不计胜。"""
-        result = {"wins": 0, "trades": len(self.samples), "symbols": {}}
-        for code, won in self.samples:
-            item = result["symbols"].setdefault(code, {"wins": 0, "trades": 0})
-            item["trades"] += 1
-            item["wins"] += won
-            result["wins"] += won
-        return result
+        return sizing.summarize(self.samples)
 
 
 def history(db, *, cache=None, seq=None):

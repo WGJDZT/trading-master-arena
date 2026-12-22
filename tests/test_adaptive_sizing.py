@@ -71,9 +71,9 @@ class AdaptiveSizingTests(unittest.TestCase):
         return list(a.db.execute("SELECT * FROM fills WHERE day=? ORDER BY id",
                                  (self.now.date().isoformat(),)))
 
-    def test_cold_start_caps_and_tapers_in_one_frame_and_later_frames(self):
+    def test_cold_start_uses_signal_and_same_batch_rank_not_completed_trade_count(self):
         frame = {str(c): self.quote(str(c)) for c in range(600010, 600024)}
-        for agent_id, limit in (("low", 5), ("trend", 4)):
+        for agent_id, limit in (("low", MAX_POSITIONS), ("trend", 6)):
             with self.subTest(agent_id=agent_id):
                 a = self.agent(agent_id)
                 self.tick(a, frame)
@@ -83,24 +83,30 @@ class AdaptiveSizingTests(unittest.TestCase):
                 equity = INITIAL_CENTS
                 for held, f in enumerate(first):
                     self.assertEqual(f["side"], "买入")
-                    budget = equity * 9 * (100 - 5 * held) // 10000
+                    row = a.watchlist[f["code"]]
+                    self.assertEqual(row["rank"], held+1)
+                    self.assertIn(f"开仓强度 {row['strength']}/100", f["reason"])
+                    budget = sizing.plan(dict(wins=0, trades=0, symbols={}), equity,
+                                         equity, held, strategy=a.spec.strategy,
+                                         strength=row["strength"], rank=held+1)["budget"]
                     self.assertEqual(f["qty"], a.account.max_position_qty(f["price"], budget))
                     equity -= f["fee"] + f["impact"]
+                self.assertGreater(first[0]["amount"], first[-1]["amount"])
                 for _ in range(3):
                     self.tick(a, frame)
                 self.assertEqual(self.today(a), first)
-                self.assertGreater(len(a.watchlist), limit)
+                self.assertGreaterEqual(len(a.watchlist), limit)
 
     def test_rate_is_smoothed_and_budget_increases_monotonically(self):
-        for trend, ceiling in ((False, 8), (True, 6)):
+        for trend, ceiling in ((False, MAX_POSITIONS), (True, 6)):
             previous = None
             for wins in range(51):
                 history = dict(wins=wins, trades=50, symbols={self.base: dict(wins=wins, trades=50)})
                 p = sizing.plan(history, INITIAL_CENTS, INITIAL_CENTS, 0, trend=trend, code=self.base)
                 self.assertEqual(p["adjusted_bp"], p["rate_bp"])
                 self.assertEqual(p["rate_bp"], (wins + 4) * 10000 // 58)
-                self.assertLessEqual(p["limit"], ceiling)
-                self.assertLess(p["budget"], INITIAL_CENTS * 15 // 100)
+                self.assertEqual(p["limit"], ceiling)
+                self.assertLessEqual(p["budget"], INITIAL_CENTS * p["cap_bp"] // 10000)
                 if previous:
                     self.assertGreater(p["budget"], previous["budget"])
                     self.assertGreaterEqual(p["limit"], previous["limit"])
@@ -111,7 +117,8 @@ class AdaptiveSizingTests(unittest.TestCase):
         h = dict(wins=1, trades=1, symbols={self.base: dict(wins=1, trades=1)})
         p = sizing.plan(h, INITIAL_CENTS, INITIAL_CENTS, 0, code=self.base)
         self.assertEqual(p["adjusted_bp"], 5555)
-        self.assertLess(p["budget"], INITIAL_CENTS // 10)
+        neutral = sizing.plan(dict(wins=0, trades=0, symbols={}), INITIAL_CENTS, INITIAL_CENTS, 0)
+        self.assertLess(p["budget"], neutral["budget"] * 1.1)
 
     def test_execution_rechecks_cap_for_excess_queued_orders_on_every_agent(self):
         # 绕过选股直接提交过量的新仓意图，验证撮合层也能独立守住限额。
@@ -121,12 +128,12 @@ class AdaptiveSizingTests(unittest.TestCase):
                 first = 513000 if a.t0 else 600001
                 frame = {str(c): replace(self.quote(str(c)), kind=profile.market)
                          for c in range(first, first + MAX_POSITIONS)}
-                orders = [Decision("买入", code) for code in frame]
+                orders = [Decision("买入", code, strength=0) for code in frame]
                 a._execute_all(self.now, orders, frame)
-                self.assertEqual(len(self.today(a)), 4 if profile.id == "trend" else 5)
+                self.assertEqual(len(self.today(a)), 6 if profile.id == "trend" else MAX_POSITIONS)
 
     def test_live_equity_cash_floor_when_the_last_purchase_is_constrained(self):
-        for agent_id, qty, reserve_pct in (("low", 24200, 15), ("trend", 17000, 40)):
+        for agent_id, qty, reserve_pct in (("low", 26500, 8), ("trend", 17000, 40)):
             with self.subTest(agent_id=agent_id):
                 a = self.agent(agent_id)
                 self.seed(a, qty)
@@ -147,6 +154,90 @@ class AdaptiveSizingTests(unittest.TestCase):
         fills = self.today(a)
         self.assertEqual(len(fills), 1)
         self.assertEqual(a.account.positions[self.base].qty, fills[0]["qty"])
+
+    def test_dragon_real_signal_spread_limit_and_unavailable_ask(self):
+        a = self.agent("dragon")
+        frame = {}
+        for i, px in enumerate((10990, 10970, 10930, 10800, 10720)):
+            code = str(600001+i)
+            frame[code] = replace(self.quote(code, px), opening=10200, prev=10000,
+                                  amount=10200000, high=10990, low=10100, ask=px if i else 0)
+        a.quotes.frame_version += 1
+        with patch.object(clock, "clock", return_value=self.now), \
+             patch.object(a, "_calendar", return_value=(True, "test")), \
+             patch.object(a, "_load_bars", return_value={}), \
+             patch.object(a.quotes, "get", return_value=frame):
+            a._tick()
+        buys = self.today(a)
+        self.assertEqual(len(buys), 4)
+        self.assertEqual(len(a.last_decisions), 4, "封死无卖一只备案，不进入撮合")
+        self.assertEqual(a.last_decision.action, "买入")
+        self.assertEqual(a.watchlist["600001"]["rank"], 0)
+        self.assertEqual(a.watchlist["600002"]["rank"], 1)
+        self.assertGreater(buys[0]["amount"], buys[-1]["amount"] * 1.5)
+        self.assertGreater(sum(f["amount"] for f in buys), INITIAL_CENTS * .5)
+        self.assertLessEqual(max(f["amount"] for f in buys), INITIAL_CENTS * .30)
+        self.assertGreaterEqual(a.account.cash, 0)
+        self.assertEqual(a._entry_plan(frame)["cash_floor"], 0)
+        self.assertEqual(a.watch_event["items"][0]["code"], buys[0]["code"])
+
+    def test_signal_can_outweigh_order_without_forcing_full_exposure(self):
+        hist = dict(wins=4, trades=11, symbols={})
+        for key in sizing.PROFILES:
+            args = dict(strategy=key, code="600001")
+            low = sizing.plan(hist, INITIAL_CENTS, INITIAL_CENTS, 0, strength=10, rank=1, **args)
+            high = sizing.plan(hist, INITIAL_CENTS, INITIAL_CENTS, 1, strength=94, rank=2, **args)
+            self.assertGreater(high["budget"], low["budget"]*1.5, key)
+            self.assertLessEqual(high["weight_bp"], high["cap_bp"])
+            self.assertEqual(low["limit"], 6 if key == "trend_t" else 10)
+        self.assertEqual(sizing.plan(hist, INITIAL_CENTS, INITIAL_CENTS, 0, strength=0,
+                                     strategy="dragon_board")["weight_bp"], 600)
+
+    def test_strong_signals_stay_distinct_even_after_a_winning_streak(self):
+        for spec in DEFAULT_AGENTS:
+            key = sizing.profile(spec.strategy, spec.params)
+            for wins in (0, 25, 50):
+                history = dict(wins=wins, trades=50, symbols={})
+                plans = [sizing.plan(history, INITIAL_CENTS, INITIAL_CENTS, 0,
+                                     strategy=key, strength=score) for score in (25, 50, 75, 90, 100)]
+                weights = [p["weight_bp"] for p in plans]
+                with self.subTest(key=key, wins=wins):
+                    self.assertEqual(weights, sorted(set(weights)))
+                    self.assertLessEqual(weights[-1], plans[-1]["cap_bp"])
+                    self.assertGreater(weights[-1], weights[0])
+
+    def test_priority_affects_same_round_only_and_never_consumes_reserved_cash(self):
+        for key in ("gap_momentum", "momentum_break", "tail_overnight"):
+            with self.subTest(key=key):
+                def allocation(rank, held):
+                    return sizing.plan(sizing.summarize([]), INITIAL_CENTS, INITIAL_CENTS, held,
+                                       strategy=key, rank=rank, strength=70)
+                top = allocation(1, 0)
+                self.assertEqual(top["budget"], allocation(1, 3)["budget"])
+                self.assertGreater(top["budget"], allocation(2, 1)["budget"] * 1.18)
+        for key in sizing.PROFILES:
+            cash, cover = INITIAL_CENTS // 5, INITIAL_CENTS // 20
+            p = sizing.plan(sizing.summarize([]), INITIAL_CENTS, cash, 0, strategy=key,
+                            cover=cover, strength=100)
+            self.assertLessEqual(p["budget"], max(0, cash - cover - p["cash_floor"]))
+
+    def test_low_vol_budget_not_ranked_by_stock_code(self):
+        h = dict(wins=0, trades=0, symbols={})
+        def weight(score, rank):
+            return sizing.plan(h, INITIAL_CENTS, INITIAL_CENTS, 0, strategy="volatility",
+                               strength=score, rank=rank)["weight_bp"]
+        self.assertEqual(weight(60, 1), weight(60, 10))
+        self.assertGreater(weight(95, 10), weight(60, 1))
+
+    def test_unquoted_pick_does_not_block_last_slot(self):
+        a = self.agent()
+        for i in range(MAX_POSITIONS-1):
+            self.seed(a, 100, str(600100+i))
+        self.tick(a, {"600001": replace(self.quote("600001"), ask=0),
+                      "600002": self.quote("600002")})
+        self.assertEqual(a.watchlist["600001"]["rank"], 0)
+        self.assertEqual(a.watchlist["600002"]["rank"], 1)
+        self.assertEqual([r["code"] for r in self.today(a)], ["600002"])
 
     def test_closed_results_belong_to_each_agent_and_symbol(self):
         sizes = []
@@ -170,7 +261,8 @@ class AdaptiveSizingTests(unittest.TestCase):
             self.assertEqual(fills[0]["code"], self.base)
             sizes.append((len(fills), fills[0]["qty"], fills[1]["qty"]))
         losses, wins = sizes
-        self.assertLess(losses[0], wins[0])
+        self.assertEqual(losses[0], MAX_POSITIONS)
+        self.assertEqual(wins[0], MAX_POSITIONS)
         self.assertLess(losses[1], losses[2])
         self.assertGreater(wins[1], wins[2])
         self.assertLess(losses[2], wins[2])

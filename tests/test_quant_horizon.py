@@ -139,7 +139,8 @@ class QuantHorizonTests(unittest.TestCase):
 
         with patch.object(backtest, "candidates", side_effect=prior_only):
             early, late = backtest.simulate(days, "2026-12-17", TODAY, ["qmulti"])
-        qty = Account().max_position_qty(10000, INITIAL_CENTS * 9 // 100)
+        # 多因子样本不足，按中性强度 50 分、首选顺位、初始 50% 胜率分配 17.5%。
+        qty = Account().max_position_qty(10000, INITIAL_CENTS * 175 // 1000)
         buy, sell = money(10000, qty), money(10500, qty)
         fees = sum(charges("买入", buy)) + sum(charges("卖出", sell))
         self.assertEqual(early["base"]["fees"], fees / 100)

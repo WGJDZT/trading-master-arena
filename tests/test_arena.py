@@ -557,8 +557,8 @@ class TestBatchEntry(unittest.TestCase):
             dec = a._decide_all(datetime(2026, 12, 18, 10, 0, tzinfo=CN),
                                 "2026-12-18", 600, frame, {}, {}, frame)
             buys = [x for x in dec if x.action == "买入"]
-            self.assertEqual(len(buys), 5, "没有已平仓样本时，首轮最多开五仓")
-            self.assertEqual(len({x.code for x in buys}), 5, "同帧不得重复选同一标的")
+            self.assertEqual(len(buys), 10, "缺少平仓样本时不再压缩候选名额")
+            self.assertEqual(len({x.code for x in buys}), 10, "同帧不得重复选同一标的")
             self.assertEqual(a.watchlist_snapshot()["count"], 10, "未开仓的候选仍完整备案")
         finally:
             REGISTRY.pop("buy_all_test", None)

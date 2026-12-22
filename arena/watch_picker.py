@@ -122,7 +122,5 @@ def pick(strategy_key: str, ctx: Context, *, cooldown=None) -> dict:
     if decision.action != "买入" or not decision.code:
         reason = decision.thought if decision.reason == "清仓后等待" else decision.reason
         return dict(code="", reason=reason, basis="", windows=periods)
-    # 两条旧文案保留了“全仓”字样。实际预算另算，预选不作仓位承诺。
-    reason = decision.reason.split("，全仓")[0]
-    return dict(code=decision.code, reason=reason, basis=basis(strategy_key, entry, decision.code),
+    return dict(code=decision.code, reason=decision.reason, basis=basis(strategy_key, entry, decision.code),
                 windows=periods)
