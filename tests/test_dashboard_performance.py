@@ -109,11 +109,16 @@ class TestDashboardPerformance(unittest.TestCase):
              patch.object(market, "active_ranking", wraps=market.active_ranking) as rank:
             first = self.m._candidates(a, quotes, {"600001"})
             second = self.m._candidates(a, quotes, {"600002"})
-            self.assertEqual([row["code"] for row in first["top"]], ["600000", "600001"])
-            self.assertEqual([row["code"] for row in second["top"]], ["600000", "600002"])
-            self.assertTrue(second["top"][1]["holding"])
+            for view in (first, second):
+                self.assertEqual(view["focus"], 2)
+                self.assertEqual(view["top"], [])
+                self.assertEqual([row["code"] for row in view["market_top"]],
+                                 ["600000", "600001", "600002"])
+            self.assertTrue(first["market_top"][1]["holding"])
+            self.assertFalse(second["market_top"][1]["holding"])
+            self.assertTrue(second["market_top"][2]["holding"])
             self.assertEqual(rank.call_count, 1)
-            self.assertEqual(self.m._candidates(a, dict(quotes), set(), 0)["top"], [])
+            self.assertEqual(self.m._candidates(a, dict(quotes), set(), 0)["market_top"], [])
             self.assertEqual(rank.call_count, 2)
 
     def test_cache_expires_from_completion_not_start(self):

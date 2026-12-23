@@ -17,6 +17,7 @@ from arena.account import Account
 from arena.agent import Agent
 from arena.dashboard import Dashboard
 from arena.master import Master
+from arena.strategies import Decision
 
 
 def encode(obj):
@@ -74,6 +75,58 @@ class DashboardCacheTests(unittest.TestCase):
             return row
 
         return json.loads(entry.body, object_hook=public)
+
+    def test_selection_uses_each_agents_entries_and_refreshes_without_new_codes(self):
+        a, other = self.master.agents
+        day = self.now.date().isoformat()
+        for agent in (a, other):
+            agent._watchlist_roll(day)
+        # 行情相同。一个个体选了两只，另一个尚未命中。
+        def select(agent, q, strength, minute=600):
+            agent._watchlist_add(Decision("买入", q.code, "信号样本", strength=strength), q, minute)
+
+        second = replace(self.q, code="600002", name="乙", last=9300, amount=1)
+        self.quotes.last[second.code] = second
+        select(a, self.q, 61)
+        select(a, second, 80)
+        with patch.object(a.strategy, "decide", side_effect=AssertionError("页面不可发起决策")):
+            brief = self.page("low")["candidates"]
+            board = self.page("low", "selection")["candidates"]
+            empty = self.page("other", "selection")["candidates"]
+        self.assertNotIn("market_top", brief)
+        self.assertEqual(board["market_top"], empty["market_top"])
+        self.assertEqual(board["market_top"][0]["code"], self.q.code)
+        self.assertEqual(empty["top"], [])
+        self.assertEqual(self.page("other")["candidates"]["top"], [])
+        for view in (brief, board):
+            self.assertEqual([r["code"] for r in view["top"]], [second.code, self.q.code])
+            self.assertEqual(view["top"][0]["last"], 9300)
+            self.assertEqual(view["count"], 2)
+        select(other, second, 78)
+        select(a, self.q, 91, 620)
+        for tab in ("overview", "selection"):
+            updated = self.page("low", tab)["candidates"]
+            self.assertEqual(updated["count"], 2)
+            row = updated["top"][0]
+            self.assertEqual((row["code"], row["strength"], row["hits"], row["last_m"]),
+                             (self.q.code, 91, 2, 620))
+            self.assertEqual(self.page("other", tab)["candidates"]["top"][0]["strength"], 78)
+        self.assertNotIn("held", a.watchlist[self.q.code])
+        self.now += timedelta(days=1)
+        for tab in ("overview", "selection"):
+            self.assertEqual(self.page("low", tab)["candidates"]["top"], [])
+
+    def test_candidate_detail_keeps_entries_beyond_legacy_shortlist(self):
+        self.agent._watchlist_roll(self.now.date().isoformat())
+        for n in range(26):
+            q = replace(self.q, code=str(600100 + n))
+            self.agent._watchlist_add(Decision("买入", q.code, strength=50+n), q, 600)
+        brief = self.page("low")["candidates"]
+        detail = self.page("low", "selection")
+        rows = detail["candidates"]["top"]
+        self.assertEqual((len(brief["top"]), brief["count"], len(rows)), (12, 26, 26))
+        self.assertEqual([x["code"] for x in brief["top"]], [x["code"] for x in rows[:12]])
+        self.assertEqual(detail["watchlist"]["top"], rows[:20])
 
     def test_detail_does_not_wait_for_overview_reading_same_ledger(self):
         entered, release = threading.Event(), threading.Event()

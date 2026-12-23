@@ -780,6 +780,10 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
 .sizing-help b{color:var(--ink)}
 .sizing-note{color:var(--sub);font-size:.94rem;line-height:1.7;margin:0 0 12px}
 .sizing-note b,.watch-budget b{color:#89edfc}
+.candidate-gap{margin-bottom:10px;color:var(--gold);font-size:.94rem;line-height:1.6}
+.candidate-coverage{margin-top:12px;color:var(--sub);font-size:.9rem;line-height:1.6}
+.candidate-coverage a,.candidate-gap+.empty a{color:var(--cyan);margin:0 .25em;white-space:nowrap}
+.watch-table .reason{min-width:12rem;max-width:20rem;white-space:normal;overflow-wrap:anywhere}
 .watch-table td>small{display:block;font-size:.875rem;margin-top:3px}
 .watch-table td>small:not(.up,.down){color:var(--sub)}
 .watch-table th{z-index:1}

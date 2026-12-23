@@ -687,6 +687,108 @@ class TestWatchlist(unittest.TestCase):
             except OSError: pass
 
 
+class TestWatchlistCache(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = Path(tmp.name) / "paper.sqlite3"
+        self.cache = self.db.with_name("watchlist.json")
+        self.now = datetime(2026, 12, 18, 11, 20, tzinfo=CN)
+        self.day = self.now.date().isoformat()
+
+    def agent(self):
+        import threading
+        from types import SimpleNamespace
+        from arena.agent import Agent
+        spec = SimpleNamespace(id="test", strategy="quant", params={"engine": "volatility"},
+                               market="stock", db_path=lambda: self.db)
+        return Agent(spec, market.QuoteCache(), threading.Event())
+
+    @staticmethod
+    def add(agent, number, minute, strength=50):
+        from arena.strategies.base import Decision
+        q = quote(code=f"{number:06d}", name="测试标的")
+        agent._watchlist_add(Decision("买入", q.code, "策略命中", strength=strength), q, minute)
+
+    def test_restart_restores_all_hits_without_changing_account(self):
+        from unittest.mock import patch
+        a, b = self.agent(), self.agent()
+
+        def cycle():
+            for n in range(1, 26):
+                self.add(a, n, 680)
+            self.add(a, 25, 680)
+            self.add(a, 24, 680, 90)
+            a.shutdown.set()
+            self.assertFalse(self.cache.exists())
+
+        with patch.object(clock, "clock", return_value=self.now), patch.object(a, "_cycle", cycle):
+            a.run()
+            b.shutdown.set()
+            b.run()
+        self.assertEqual(a.account.snapshot(), b.account.snapshot())
+        self.assertFalse(b.watch_event or b.watch_filled or b.account.positions)
+        self.assertEqual(len(b.watchlist_snapshot()["top"]), 20)
+        self.assertEqual(b.watchlist_snapshot(None), a.watchlist_snapshot(None))
+        snap = b.watchlist_snapshot(3)
+        self.assertEqual((snap["count"], snap["partial"], snap["since_m"]), (25, True, 680))
+        self.assertEqual([row["code"] for row in snap["top"]], ["000024", "000025", "000001"])
+        snap["top"][0]["strength"] = 0
+        revision = b.watchlist_revision
+        self.assertGreater(revision, 0)
+        b._watchlist_roll(self.day)
+        self.assertEqual(b.watchlist_snapshot(1)["top"][0]["strength"], 90)
+        self.add(b, 25, 681)
+        self.assertGreater(b.watchlist_revision, revision)
+        self.assertEqual(b.watchlist["000025"]["hits"], 3)
+        revision = b.watchlist_revision
+        b._watchlist_roll("2026-12-19")
+        self.assertGreater(b.watchlist_revision, revision)
+        self.assertEqual(b.watchlist_snapshot(), dict(day="2026-12-19", top=[], count=0,
+                                                      partial=False, since_m=None))
+
+    def test_partial_import_excludes_derived_fields_and_mismatched_sources(self):
+        import json
+        from arena.agent import write_watchlist_cache
+        a = self.agent()
+        self.add(a, 1, 660)
+        row = dict(a.watchlist["000001"], held=True, budget=100)
+        write_watchlist_cache(self.db, a.spec, self.day, [row], partial=True, since_m=630)
+        b = self.agent()
+        b._restore_watchlist(self.now)
+        self.assertEqual(b.watchlist_snapshot(), dict(day=self.day, count=1, partial=True,
+                                                      since_m=630, top=[a.watchlist["000001"]]))
+        data = json.loads(self.cache.read_text(encoding="utf-8"))
+        for field in ("day", "agent", "strategy", "market", "engine"):
+            with self.subTest(field=field):
+                changed = dict(data, key={**data["key"], field: "other"})
+                self.cache.write_text(json.dumps(changed), encoding="utf-8")
+                other = self.agent()
+                other._restore_watchlist(self.now)
+                self.assertEqual(other.watchlist_snapshot(), dict(day=self.day, count=0,
+                                 partial=True, since_m=680, top=[]))
+        self.assertFalse(self.db.exists())
+
+    def test_corrupt_and_unwritable_cache_isolated_from_trading(self):
+        from unittest.mock import patch
+        self.cache.write_text("{", encoding="utf-8")
+        a = self.agent()
+        with self.assertLogs("agent.test", level="WARNING"):
+            a._restore_watchlist(self.now)
+            self.assertTrue(a.watchlist_snapshot()["partial"])
+            self.add(a, 1, 680)
+            with patch.object(Path, "replace", side_effect=PermissionError):
+                a._save_watchlist()
+        self.assertEqual(self.cache.read_text(encoding="utf-8"), "{")
+        self.assertEqual(list(self.db.parent.iterdir()), [self.cache])
+        self.assertFalse(a.last_error)
+        a._save_watchlist()
+        early = self.agent()
+        early._restore_watchlist(self.now.replace(hour=9, minute=10))
+        self.assertEqual(early.watchlist_snapshot(), dict(day=self.day, count=0, top=[],
+                                                          partial=False, since_m=None))
+
+
 class TestDayPnlConsistency(unittest.TestCase):
     """v1.9：竞赛排名与详情的当日盈亏，必须与同一份盯市权益自洽。
 

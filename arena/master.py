@@ -17,7 +17,7 @@ from .config import (BARS_COVERAGE, FOCUS_TOP, HEARTBEAT_SECONDS, INITIAL_CENTS,
                      LIMIT_BP, MAX_POSITIONS, STOCK_POOL, TICK_SECONDS, URL)
 from .strategies import describe, param_label
 
-VERSION = "1.23"
+VERSION = "1.24"
 REFRESH_MS = 4.0               # 上位机巡检间隔（秒），与 web/app.js 保持一致
 
 # 排名行只需要这些字段。v1.2 把 4 份「完整个体快照」塞进 rankings，
@@ -117,8 +117,9 @@ class Master:
             updates += (clock.phase(now, is_day), is_day, source, self.readiness(now, is_day),
                         self.quote_cache.fails, dict(self.diag["watchdog"]),
                         self.diag.get("ledger_check"), self.diag.get("ledger_backup"))
-        elif tab == "selection":
-            updates += (agents[0].watchlist_day, len(agents[0].watchlist))
+        elif tab in ("selection", "overview"):
+            # 同一只再次入选也会改变排序、理由和入选价，数量不一定变化。
+            updates += (agents[0].watchlist_revision,)
         return scope, updates
 
     def _snapshot_inputs(self):
@@ -475,7 +476,7 @@ class Master:
         return profiles
 
     def _candidates(self, agent: Agent, frame: dict, holding: set[str], limit: int = 24) -> dict:
-        """巡检可见的「选股」依据：该个体本轮实际扫了哪些票、为什么能看到它们。"""
+        """扫描范围与市场成交额榜。策略入选名单另从个体的实际决策记录取得。"""
         # QuoteCache 成功时整体替换字典。按对象身份复用全市场排序，
         # 仅对当前个体合并其持仓及限定标的，不改动行情或策略的候选集合。
         cached = self._candidate_cache
@@ -492,25 +493,51 @@ class Master:
         fixed = {str(c) for c in uni} if isinstance(uni, (list, tuple, set)) else set()
         mine = etfs if agent.t0 else stocks
         keep = mine.keys() if agent.t0 else active | ((holding | fixed) & mine.keys())
-        top = []
-        for q in ordered[int(agent.t0)]:
-            if len(top) >= limit:
-                break
-            if q.code not in keep:
-                continue
+        market_top = []
+        for q in ordered[int(agent.t0)][:limit]:
             dev = (q.last - q.vwap) * 10000 // max(1, q.vwap)
-            top.append(dict(code=q.code, name=q.name, last=q.last,
-                            chg_bp=round((q.last / max(1, q.prev) - 1) * 10000),
-                            amount=q.amount, turnover_bp=q.turnover_bp,
-                            vwap_dev_bp=dev, limit_up=q.at_limit_up,
-                            limit_down=q.at_limit_down,
-                            holding=q.code in holding, fixed=q.code in fixed))
+            market_top.append(dict(
+                code=q.code, name=q.name, last=q.last,
+                chg_bp=round((q.last / max(1, q.prev) - 1) * 10000),
+                amount=q.amount, turnover_bp=q.turnover_bp, vwap_dev_bp=dev,
+                limit_up=q.at_limit_up, limit_down=q.at_limit_down,
+                holding=q.code in holding, fixed=q.code in fixed))
         bars = self._db_status()
         return dict(scan_universe=len(universe.ETF_POOL) if agent.t0 else len(STOCK_POOL),
                     frame=len(mine), focus=len(keep), focus_limit=FOCUS_TOP,
-                    fixed=sorted(fixed), holding=sorted(holding), top=top,
+                    fixed=sorted(fixed), holding=sorted(holding), top=[], market_top=market_top,
                     bars_covered=bars.get("codes", 0),
                     bars_coverage=bars.get("coverage", BARS_COVERAGE))
+
+    @staticmethod
+    def _selected(a: Agent, d: dict, holding: set[str], detail: bool) -> None:
+        """只读当日累计开仓信号。无入选或跨日时不以公共榜、持仓或成交代替。"""
+        watch = a.watchlist_snapshot(limit=100 if detail else 12)
+        today = clock.clock().date().isoformat()
+        if watch["day"] != today:
+            watch = dict(day=today, count=0, top=[], partial=False, since_m=None)
+        rows = watch["top"]
+        for row in rows:
+            row["held"] = row["code"] in holding
+        d["candidates"].update(watch)
+        if not detail:
+            return
+        # 保留原备案接口的前 20 条。预算按本次只读账本估算，不回写信号。
+        d["watchlist"] = dict(watch, top=rows[:20])
+        history = d.pop("_sizing_history", None)
+        if not history or not d.get("sizing"):
+            return
+        profile = sizing.profile(a.spec.strategy, a.strategy.params)
+        for row in rows:
+            plan = sizing.plan(history, d["equity"], d["cash"], d["positions"],
+                               trend=a.spec.strategy == "trend_t", strategy=profile,
+                               strength=row["strength"], rank=row["rank"],
+                               cover=d["sizing"]["cover"], code=row["code"])
+            row.update(symbol_trades=plan["symbol_trades"], symbol_wins=plan["symbol_wins"],
+                       adjusted_bp=plan["adjusted_bp"],
+                       band_wins=plan["band_wins"], band_trades=plan["band_trades"],
+                       weight_bp=plan["weight_bp"] if row["rank"] else 0,
+                       budget=0 if row["held"] or not row["rank"] else plan["budget"])
 
     @staticmethod
     def _trim_detail(d: dict, tab: str) -> None:
@@ -539,6 +566,7 @@ class Master:
         # 备案池只在选股视野页下发，其它页签裁掉：保持 ETag 互不干扰、载荷最小
         if tab != "selection":
             d.pop("watchlist", None)
+            c.pop("market_top", None)
         d["tab"] = tab
 
     def agent_detail(self, agent_id: str, tab: str = "overview") -> dict:
@@ -572,32 +600,15 @@ class Master:
                 if tab not in ("records", "rules", "selection", "quality"):
                     d.update(d.pop("_profile"))
             d.update(self._description(a, d))
-            if tab == "selection":
-                watch = a.watchlist_snapshot()
-                history = d.pop("_sizing_history", None)
-                # 对每个备案标的单独估算“若下一笔买它”，不改写个体的原始备案。
-                watch["top"] = [row.copy() for row in watch["top"]]
-                if history and d.get("sizing"):
-                    for row in watch["top"]:
-                        plan = sizing.plan(history, d["equity"], d["cash"], d["positions"],
-                                           trend=a.spec.strategy == "trend_t",
-                                           strategy=sizing.profile(a.spec.strategy, a.strategy.params),
-                                           strength=row["strength"], rank=row["rank"],
-                                           cover=d["sizing"]["cover"], code=row["code"])
-                        held = row["code"] in raw.get("positions", {})
-                        row.update(symbol_trades=plan["symbol_trades"], symbol_wins=plan["symbol_wins"],
-                                   adjusted_bp=plan["adjusted_bp"], held=held,
-                                   band_wins=plan["band_wins"], band_trades=plan["band_trades"],
-                                   weight_bp=plan["weight_bp"] if row["rank"] else 0,
-                                   budget=0 if held or not row["rank"] else plan["budget"])
-                d["watchlist"] = watch
             if tab == "rules":
                 d["params_explained"] = [
                     dict(key=k, label=param_label(k),
                          value=", ".join(map(str, v)) if isinstance(v, (list, tuple)) else v)
                     for k, v in (d.get("params") or {}).items()]
-            limit = {"rules": 0, "records": 0, "quality": 0, "selection": 24}.get(tab, 12)
-            d["candidates"] = self._candidates(a, frame, set(raw.get("positions", {})), limit)
+            holding = set(raw.get("positions", {}))
+            d["candidates"] = self._candidates(a, frame, holding, 24 if tab == "selection" else 0)
+            if tab not in ("rules", "records", "quality"):
+                self._selected(a, d, holding, tab == "selection")
             self._trim_detail(d, tab)
             return d
         return {}

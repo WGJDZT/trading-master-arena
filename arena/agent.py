@@ -5,21 +5,63 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
 from copy import deepcopy
 from datetime import datetime
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from . import clock, databank, market, reporting, sizing, sizing_signal, store, universe
 from .config import (AgentSpec, CLOSE_SETTLE, FOCUS_TOP, HEARTBEAT_SECONDS, LOT,
-                     MARKET_ETF, MAX_POSITIONS, REVIEW_ENABLED, REVIEW_MINUTE,
+                     MARKET_ETF, MAX_POSITIONS, MORNING, REVIEW_ENABLED, REVIEW_MINUTE,
                      STOCK_POOL, TICK_SECONDS)
 from .strategies import make, describe, Context, Decision
 from .strategies.base import Strategy
 from .strategies.etf_hft import COOLDOWN, EtfHft
 from .strategies.trend_t import TrendOrder, TrendT
 from .account import Account, Fill
+
+
+def _watchlist_key(spec, day, engine):
+    if engine is None:
+        engine = spec.params.get("engine")
+    return dict(version=1, day=day, agent=spec.id, strategy=spec.strategy,
+                market=spec.market, engine=engine or "")
+
+
+def _watchlist_rows(rows):
+    """只接受交易时段内的原始命中，剔除巡检附加的预算、持仓等展示字段。"""
+    strings = ("code", "name", "reason", "theme", "thought")
+    numbers = ("hits", "first_m", "last_m", "score", "strength", "rank", "last", "chg_bp")
+    clean = {}
+    for r in rows:
+        code = r["code"]
+        if (not all(isinstance(r[k], str) for k in strings)
+                or not all(type(r[k]) is int for k in numbers)
+                or len(code) != 6 or not code.isascii() or not code.isdigit() or code in clean
+                or not clock.session(r["first_m"]) or not clock.session(r["last_m"])
+                or r["first_m"] > r["last_m"] or r["hits"] < 1 or r["last"] <= 0
+                or r["rank"] < 0 or not 0 <= r["strength"] <= 100):
+            raise ValueError("无效候选记录")
+        clean[code] = {k: r[k] for k in strings + numbers}
+    return clean
+
+
+def write_watchlist_cache(db_path, spec, day, rows, *, partial=False, since_m=None, engine=None):
+    """独立于账本的本地展示缓存，关闭临时文件后再原子替换。"""
+    path = Path(db_path).with_name("watchlist.json")
+    payload = dict(key=_watchlist_key(spec, day, engine), partial=partial, since_m=since_m,
+                   rows=list(_watchlist_rows(rows).values()))
+    with NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 class Agent:
@@ -55,6 +97,9 @@ class Agent:
         # {code: {name, reason, theme, thought, hits, first_m, last_m, score}}
         self.watchlist_day = ""
         self.watchlist: dict[str, dict] = {}
+        self.watchlist_revision = 0
+        self._watchlist_partial = False
+        self._watchlist_since_m = None
         # 浮窗只读已发布的帧。暂存区仅本线程在正常决策轮内启用，既不写库也不重跑策略。
         self.watch_event: dict | None = None
         self.watch_filled: dict | None = None
@@ -87,16 +132,64 @@ class Agent:
         return {c: q for c, q in frame.items() if c in keep}
 
     # ---------- 当日候选备案池（只读记录，不改变任何交易行为） ----------
-    def watchlist_snapshot(self) -> dict:
+    def watchlist_snapshot(self, limit: int | None = 20) -> dict:
         """巡检用只读快照：按评分降序的当日候选短名单。"""
+        day = self.watchlist_day
         rows = sorted(self.watchlist.values(), key=lambda r: (-r["strength"], -r["hits"], r["code"]))
-        return dict(day=self.watchlist_day, count=len(rows), top=rows[:20])
+        if limit is not None:
+            limit = max(0, limit)
+        return dict(day=day, count=len(rows), top=[r.copy() for r in rows[:limit]],
+                    partial=self._watchlist_partial, since_m=self._watchlist_since_m)
 
     def _watchlist_roll(self, day: str) -> None:
         """换日清空——备案池只在当日有效。"""
         if day != self.watchlist_day:
-            self.watchlist_day = day
             self.watchlist = {}
+            self._watchlist_partial = False
+            self._watchlist_since_m = None
+            self.watchlist_day = day
+            self.watchlist_revision += 1
+
+    def _restore_watchlist(self, now: datetime) -> None:
+        """启动时只读一次。损坏、跨日或更换策略时从本次启动开始记录。"""
+        day, m = now.date().isoformat(), clock.minute(now)
+        if day == self.watchlist_day:
+            return
+        self._watchlist_roll(day)
+        if m >= MORNING[0]:
+            self._watchlist_partial = True
+            self._watchlist_since_m = m
+        if str(self.db_path) == ":memory:":
+            return
+        try:
+            path = Path(self.db_path).with_name("watchlist.json")
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if data["key"] != _watchlist_key(self.spec, day, self.strategy.params.get("engine")):
+                return
+            partial, since = data["partial"], data["since_m"]
+            if (type(partial) is not bool or not isinstance(data["rows"], list)
+                    or since is not None and (type(since) is not int or not 0 <= since < 1440)):
+                raise ValueError("无效候选时段")
+            rows = _watchlist_rows(data["rows"])
+            if (since is not None and since > m) or any(r["last_m"] > m for r in rows.values()):
+                return
+            self._watchlist_partial, self._watchlist_since_m = partial, since
+            self.watchlist = rows
+            self.watchlist_revision += 1
+        except FileNotFoundError:
+            pass
+        except Exception:
+            self.log.warning("watchlist cache unavailable", exc_info=True)
+
+    def _save_watchlist(self) -> None:
+        if not self.watchlist_day or str(self.db_path) == ":memory:":
+            return
+        try:
+            write_watchlist_cache(self.db_path, self.spec, self.watchlist_day, self.watchlist.values(),
+                                  partial=self._watchlist_partial, since_m=self._watchlist_since_m,
+                                  engine=self.strategy.params.get("engine"))
+        except Exception:
+            self.log.warning("watchlist cache not saved", exc_info=True)
 
     def _watchlist_add(self, d: Decision, q, m: int) -> None:
         """把策略给出的买入候选沉淀进备案池；重复出现则累计命中、刷新评分。"""
@@ -111,6 +204,7 @@ class Agent:
             hits=prev["hits"]+1 if prev else 1, first_m=prev["first_m"] if prev else m,
             last_m=m, score=score, strength=d.strength, rank=d.rank if q.ask else 0,
             last=q.last, chg_bp=round((q.last / max(1, q.prev) - 1) * 10000))
+        self.watchlist_revision += 1
 
     def _publish_watch(self, now, version, batch):
         """每笔出场和回补都展示，新仓只展示第一轮首选。None 指未进入撮合。"""
@@ -186,6 +280,7 @@ class Agent:
         finally:
             if self.db is not None:
                 self.db.close()
+            self._save_watchlist()
 
     def _bootstrap(self) -> None:
         with self.db:
@@ -225,6 +320,7 @@ class Agent:
                     if code not in s.positions:
                         self.strategy.record_exit(code, sold)
             store.save(self.db, s)
+        self._restore_watchlist(clock.clock())
         self.status = "ready"
 
     @staticmethod
@@ -360,7 +456,7 @@ class Agent:
 
         # 心跳附加上「本轮选股范围」，让巡检能看见个体到底扫了多少票
         decision.detail = (decision.detail + " · " if decision.detail else "") + \
-                          f"候选 {self.focus_size}/{self.frame_size}"
+                          f"扫描范围 {self.focus_size}/{self.frame_size}"
 
         if m >= CLOSE_SETTLE and store.meta(self.db, "settled") != day:
             with self.db:
@@ -639,7 +735,7 @@ class Agent:
         header = [f"# {self.spec.name} · {day} 复盘",
                   f"- 策略　{self.strategy.name}（{self.spec.strategy}）",
                   f"- 制度　{'ETF T+0 · 免印花税' if self.t0 else '±10% 主板 T+1'}",
-                  f"- 本轮行情视野　候选 {self.focus_size} / 视野 {self.frame_size}"]
+                  f"- 本轮行情视野　扫描范围 {self.focus_size} / 可见标的 {self.frame_size}"]
         return reporting.review_report(header, perf, tuning, trades, day)
 
     def snapshot(self, *, published=None) -> dict:

@@ -1,4 +1,4 @@
-/* node tests/sizing_ui.js · 用构造数据验证仓位与备案池。 */
+/* node tests/sizing_ui.js · 用构造数据验证仓位与候选明细。 */
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const assert = require('node:assert/strict');
@@ -17,7 +17,7 @@ const sizing = {held:3, limit:10, room:7, cash_floor:0, reserve_bp:0, cover:0, a
   trades:8, wins:4, rate_bp:5000, cap_bp:3000, strength:50, rank:1, budget:4560000};
 const d = {strategy_key:'dragon_board', equity:20000000, cash:12000000, positions:3, sizing};
 const row = {code:'600001',name:'示例股',strength:70,rank:1,weight_bp:2592,budget:5184000,
-  hits:2,first_m:603,adjusted_bp:5000,symbol_wins:1,symbol_trades:2,band_wins:3,band_trades:6,
+  hits:2,first_m:603,last_m:630,adjusted_bp:5000,symbol_wins:1,symbol_trades:2,band_wins:3,band_trades:6,
   reason:'<信号>',last:10000,chg_bp:800};
 const strong = sizingPanel(d,true);
 for (const info of ['实际仓位','40.00%','不设固定现金预留','120,000.00','50.00%',
@@ -51,12 +51,12 @@ for (const [strength,band] of [[39,'弱'],[40,'中'],[69,'中'],[70,'强']]) {
   assert(watchRow(d,{...row,strength}).includes(strength+' 分 · '+band));
 }
 window.candidateChart = {};
-const selection = tabSelection({...d,watchlist:{top:[row]}});
-for (const info of ['data-candidate="600001" data-group="watch"', '¥ 51,840.00','70 分 · 强',
-  '第 1 顺位','同档 3 胜 / 6 笔','同票 1 胜 / 2 笔', '10:03','&lt;信号&gt;']) {
+const selection = tabSelection({...d,candidates:{count:1,top:[row]}});
+for (const info of ['data-candidate="600001" data-group="top"', '¥ 51,840.00','70 分 · 强',
+  '第 1 顺位','同档 3 胜 / 6 笔','同票 1 胜 / 2 笔', '首次 10:03','10:30','&lt;信号&gt;']) {
   assert(selection.includes(info), info);
 }
-const older = tabSelection({...d,sizing:{trades:0},watchlist:{top:[{code:'000001',score:9}]}});
+const older = tabSelection({...d,sizing:{trades:0},candidates:{count:1,top:[{code:'000001',score:9}]}});
 assert(!older.includes('9 分'));
 assert.doesNotMatch(older+selection+sizingPanel({...d,equity:0}),/undefined|NaN|Infinity|<信号>/);
 const single = {id:'qpair',strategy_key:'full_board',cash:12345678,equity:12345678,positions:0,
@@ -69,7 +69,7 @@ for (const info of ['全仓打板','单票全仓','7.5% 至 9.8%','涨幅上限'
 }
 assert.doesNotMatch(rules,/980%|配对回归|逐只按信号|增配|胜率只影响金额|平方根|首选预算示例|回补|undefined|NaN/);
 const allIn = {...row,weight_bp:10000,budget:single.cash};
-assert.match(tabSelection({...single,watchlist:{top:[allIn]}}),/单票全仓[\s\S]*123,456\.78[\s\S]*100\.00%/);
+assert.match(tabSelection({...single,candidates:{count:1,top:[allIn]}}),/单票全仓[\s\S]*123,456\.78[\s\S]*100\.00%/);
 const occupied = {...single,cash:12345,positions:1,sizing:{...single.sizing,held:1,room:0,available:12345,budget:0}};
 assert.match(sizingPanel(occupied),/清仓前不加仓[\s\S]*全仓买入预算[\s\S]*¥ 0\.00/);
 for (const blocked of [watchRow(single,{...allIn,rank:2}),watchRow(occupied,allIn)]) {
@@ -86,7 +86,7 @@ const box = new El(), find = k => walkTree(box, n => n.getAttribute('data-k') ==
 patchDeep(box,selection);
 const current = find(row.code);
 assert(current);
-patchDeep(box,tabSelection({...d,watchlist:{top:[{...row,rank:0}]}}));
+patchDeep(box,tabSelection({...d,candidates:{count:1,top:[{...row,rank:0}]}}));
 assert(find(row.code) === current);
 assert.match(find(row.code).innerHTML,/无卖一/);
 console.log('PASS · 仓位占用、现金预留、同档胜负、信号强度、预算截断、单票全仓、无卖一与增量刷新');

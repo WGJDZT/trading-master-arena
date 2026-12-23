@@ -757,7 +757,7 @@
   function heartbeatBody(h, prefix) {
     const thought = h.thought ? `<div class="${prefix}-thought">${esc(h.thought)}</div>` : '';
     if (!h.detail) return thought;
-    const detail = esc(h.detail);
+    const detail = esc(String(h.detail).replace(/(^| · )候选 (\d+\/\d+)$/, '$1扫描范围 $2'));
     return thought + `<div class="${prefix}-detail" tabindex="0" title="${detail}">${detail}</div>`;
   }
 
@@ -910,8 +910,8 @@
       ['最大回撤', (p.max_dd_bp || 0) + ' bp', `已运行 ${p.days || 0} 个结算日`, ''],
       [`持仓总市值 · ${shareOf(holdingValue(d), d.equity, 1)}`, '¥ ' + yuan(holdingValue(d)),
         `持 ${d.positions || 0} 只 · 现金 ¥ ${yuan(d.cash)}`, ''],
-      ['决策视野', (c.focus || d.focus_size || 0) + ' / ' + (c.frame || d.frame_size || 0),
-        `候选 / 本市场可见标的 · 上限 ${c.focus_limit || '-'}`, ''],
+      ['扫描范围', (c.focus ?? d.focus_size ?? 0) + ' / ' + (c.frame ?? d.frame_size ?? 0),
+        '本帧扫描范围 / 本市场可见标的', ''],
     ];
   }
 
@@ -1048,12 +1048,11 @@
           : `<p><b>单票预算</b>　信号越强、调整胜率越高，越接近单票上限。${d.params?.engine === 'volatility' || d.id === 'qvol' ? '低波轮动的同分顺位来自股票代码，不影响预算。' : '同轮顺位靠后时调低增配金额。'}胜率只影响金额，持仓数量上限为 ${esc(s.limit)} 只。</p>`}
         ${d.strategy_key === 'dragon_board' ? '<p><b>龙头打板</b>　增配时对信号强度比例取平方根，再向下取整到整数百分比。例如 64 分按 80% 的强度计算增配，历史分档仍用原始 64 分。</p>' : ''}` : ''}
         <p><b>实际成交</b>　${single ? '以全部可用现金支付股款和买入费用，按每手 100 股向下取整。余额可能不足一手，实际仓位会随股价变化。'
-          : '每笔成交后重算可用资金，扣除预留后按整手向下取整。'}卖一缺失或预算不足一手及费用时跳过。各票预算见「选股视野」的当日候选备案池。</p>
+          : '每笔成交后重算可用资金，扣除预留后按整手向下取整。'}卖一缺失或预算不足一手及费用时跳过。各票预算见「选股视野」的候选明细。</p>
       </div>` : ''}`, 'd12');
   }
 
   function tabOverview(d, asPanels = false) {
-    const cand = d.candidates || {};
     const parts = [panel('资金曲线', 'EQUITY CURVE', '北京时间 09:00–15:00 · 收盘后固定',
         `<div id="fundDetail" data-k="fundDetail"></div><div class="curve-slot" id="dtCurve" data-k="dtCurve"></div>`, 'd7'),
       panel('运行档案', 'PROFILE', '异常时间按北京时间显示',
@@ -1068,21 +1067,7 @@
         positionsHtml(d), 'd12'),
       panel('思考心跳', 'THOUGHT TIMELINE', S.preview ? '总览快照 · 正在核对完整记录' : '最近 60 条决策记录 · 逐笔成交见「交易与复盘」',
         timelineHtml(d.recent_heartbeat, d.color), 'd7'),
-      panel('候选速览', 'SELECTION SNAPSHOT', window.candidateChart ? '本轮活跃标的 · 点击任一行看日 K' : '本轮实际扫过的活跃标的 TOP',
-        `<div class="cov-grid" data-k="cov">${[
-          ['可扫标的', cand.scan_universe || 0, '标的'], ['本帧可见', cand.frame || 0, '只'],
-          ['实际候选', cand.focus || 0, `上限 ${cand.focus_limit || '-'}`],
-          ['日线覆盖', cand.bars_covered || 0, cand.bars_coverage || '-'],
-        ].map(([k,v,e]) => `<div class="cov" data-k="${esc(k)}"><small>${esc(k)}</small><b>${esc(v)}</b><em>${esc(e)}</em></div>`).join('')}</div>
-        <div class="table-scroll" data-k="scroll" style="max-height:290px"><table class="cand-table"><thead><tr>
-          <th>代码</th><th>名称</th><th>现价</th><th>涨跌</th><th>成交额</th><th>均价偏离</th><th>标记</th>
-        </tr></thead><tbody data-k="rows">${(cand.top || []).slice(0, 12).map(x => `<tr data-k="${esc(x.code)}">
-          <td class="mono">${candidateCode(x, 'brief')}</td><td>${esc(x.name)}</td><td class="mono">${px(x.last)}</td>
-          <td class="mono ${cls(x.chg_bp)}">${x.chg_bp >= 0 ? '+' : ''}${bp(x.chg_bp)}</td>
-          <td class="mono">${yi(x.amount)}</td><td class="mono ${cls(x.vwap_dev_bp)}">${x.vwap_dev_bp >= 0 ? '+' : ''}${bp(x.vwap_dev_bp)}</td>
-          <td>${x.holding ? '<span class="flag hold">持仓</span>' : ''}${x.fixed ? '<span class="flag fixed">限定池</span>' : ''}
-            ${x.limit_up ? '<span class="flag lu">涨停</span>' : ''}${x.limit_down ? '<span class="flag ld">跌停</span>' : ''}</td>
-        </tr>`).join('') || '<tr data-k="empty"><td colspan="7" class="empty">等待共享快照</td></tr>'}</tbody></table></div>`, 'd5')].filter(Boolean);
+      candidatePanel(d, true)].filter(Boolean);
     return asPanels ? parts : parts.join('');
   }
 
@@ -1434,8 +1419,15 @@
       aria-haspopup="dialog" aria-label="查看 ${code} ${esc(row.name)} 的日 K 线">${code} <small>日 K</small></button>`;
   }
 
-  function watchRow(d, w) {
-    const sized = d.sizing;
+  // 表格和日 K 上一只 / 下一只共用同一组、同一顺序的标的。
+  function candidateRows(c, group) {
+    if (group === 'market') return c.market_top || [];
+    if (S.preview || c.count == null) return [];
+    return (c.top || []).slice(0, group === 'brief' ? 12 : 100);
+  }
+
+  function watchRow(d, w, brief = false) {
+    const sized = !brief && d.sizing;
     const single = d.strategy_key === 'full_board';
     const blocked = w.held ? '已持仓' : w.rank === 0 ? '无卖一'
       : single && (sized?.room === 0 || w.rank !== 1) ? '仅备案'
@@ -1447,65 +1439,88 @@
     const budget = blocked || (w.budget == null ? '—' :
       `<b>¥ ${yuan(w.budget)}</b><small>占权益 ${shareOf(w.budget, d.equity)}</small>`);
     const price = w.last ? px(w.last) : '—';
-    return `<tr data-k="${esc(w.code)}">
-      <td class="watch-stock"><b>${esc(w.name || w.code)}</b><small>${candidateCode(w, 'watch')}</small></td>
+    return `<tr data-k="${esc(w.code)}" title="${esc(reason)}">
+      <td class="watch-stock"><b>${esc(w.name || w.code)}</b><small>${candidateCode(w, brief ? 'brief' : 'top')}</small></td>
+      <td>${w.strength == null ? '—' : `${esc(w.strength)} 分 · ${band}`}
+        <small>${w.rank ? '第 ' + esc(w.rank) + ' 顺位' : w.rank === 0 ? '无卖一' : '—'}</small></td>
+      <td class="mono">${w.last_m != null ? mm(w.last_m) : '—'}
+        <small>${esc(w.hits ?? '—')} 次${!brief && w.first_m != null ? ' · 首次 ' + mm(w.first_m) : ''}${!sized && w.held ? ' · 已持仓' : ''}</small></td>
+      <td class="mono">${price}<small class="${cls(w.chg_bp)}">${w.chg_bp != null ? (w.chg_bp >= 0 ? '+' : '') + bp(w.chg_bp) : '—'}</small></td>
+      ${brief ? '' : `<td class="reason">${esc(reason || '—')}</td>`}
       ${sized ? `<td class="mono watch-budget">${budget}</td>
-        <td>${w.strength == null ? '—' : `${esc(w.strength)} 分 · ${band}`}
-          <small>${w.rank ? '第 ' + esc(w.rank) + ' 顺位' : '—'}</small></td>
         <td class="mono">${target ? `${bp(w.weight_bp)}
           <span class="watch-weight" aria-hidden="true"><i style="width:${Math.min(100,Math.max(0, w.weight_bp / (sized.cap_bp || 10000) * 100))}%"></i></span>` : '—'}</td>
         <td class="mono">${w.adjusted_bp == null ? '—' : bp(w.adjusted_bp)}</td>
         <td>同档 ${sample(w.band_wins, w.band_trades)}<small>同票 ${sample(w.symbol_wins, w.symbol_trades)}</small></td>` : ''}
-      <td class="mono">${price}<small class="${cls(w.chg_bp)}">${w.chg_bp != null ? (w.chg_bp >= 0 ? '+' : '') + bp(w.chg_bp) : '—'}</small></td>
-      <td class="mono">${esc(w.hits ?? '—')} 次<small>${w.first_m != null ? mm(w.first_m) : '—'}</small></td>
-      <td class="reason" title="${esc(reason)}">${esc(reason || '—')}</td></tr>`;
+    </tr>`;
+  }
+
+  function candidatePanel(d, brief) {
+    const c = d.candidates || {};
+    const rows = candidateRows(c, brief ? 'brief' : 'top');
+    const title = brief ? '候选速览' : '候选明细';
+    const loading = S.preview || c.count == null;
+    const sub = loading ? '本策略当日入选' : [
+      esc(c.day), c.partial && !rows.length ? '本策略当日入选' : `本策略${c.partial ? '可核实' : ''}入选 ${esc(c.count)} 只`,
+      rows.length && c.count > rows.length ? `展示前 ${rows.length} 只` : '',
+      rows.length ? '按最近入选时的强度排序' : '',
+      rows.length && window.candidateChart ? '点击任一行看日 K' : '',
+    ].filter(Boolean).join(' · ');
+    const gap = !loading && c.partial ? `<div class="candidate-gap" data-k="gap">当日记录不完整${c.since_m != null
+      ? '，仅展示 ' + mm(c.since_m) + ' 起可核实的记录' : '，仅保留部分时段的记录'}</div>` : '';
+    const note = brief || !rows.length ? '' : d.strategy_key === 'full_board' ? `<div class="sizing-note" data-k="hero">
+      <b>单票全仓</b>　空仓时只买当轮第一顺位，预算为全部可用现金，含费按整手买入。持仓期间其他候选仅备案。
+      顺位来自入选当轮。强度和胜率仅供复盘，历史候选的预算不能相加。</div>`
+      : d.sizing?.cap_bp != null ? `<div class="sizing-note" data-k="hero">
+      <b>单票上限 ${bpv(d.sizing.cap_bp)}</b>　顺位取自入选当轮有卖一的候选。同档只统计其他标的。
+      目标仓位条以单票上限为满格。预算逐只按扣除预留后的可用资金估算，不能相加。实际成交按整手取整并计入费用。</div>` : '';
+    const empty = loading ? '正在读取本策略的入选记录…' : c.partial
+      ? `暂无可核实的入选记录，成交可在<a href="#/agent/${encodeURIComponent(d.id || S.agent)}/records">交易与复盘</a>中核对`
+      : '本策略当日暂无入选标的';
+    const body = rows.length ? `<div class="table-scroll" tabindex="0" aria-label="${title}" data-k="scroll" style="max-height:460px">
+      <table class="cand-table watch-table" data-k="watch-table"><thead><tr>
+        <th>标的</th><th>信号强度</th><th>最近入选</th><th>入选价 / 涨跌</th>${brief ? '' : '<th>入选依据</th>'}
+        ${!brief && d.sizing ? '<th>新仓预算</th><th>目标仓位</th><th>调整胜率</th><th>平仓记录</th>' : ''}
+      </tr></thead><tbody data-k="rows">${rows.map(w => watchRow(d, w, brief)).join('')}</tbody></table></div>`
+      : `<div class="empty" data-k="empty">${empty}</div>`;
+    const coverage = brief && !loading && c.scan_universe != null ? `<div class="candidate-coverage" data-k="cov">
+      可扫 ${esc(c.scan_universe)} 只 · 本帧可见 ${esc(c.frame)} 只 · 扫描范围 ${esc(c.focus)} 只 · 日线覆盖 ${esc(c.bars_covered)} 只
+      <a href="#/agent/${encodeURIComponent(d.id || S.agent)}/selection">查看选股视野</a></div>` : '';
+    return panel(title, brief ? 'SELECTION SNAPSHOT' : 'CANDIDATE BOARD', sub, gap + note + body + coverage, brief ? 'd5' : 'd12');
   }
 
   function tabSelection(d) {
     const c = d.candidates || {}, sys = navData().system || {};
     const q = sys.quotes || {}, b = sys.databank || {}, p = sys.universe || {};
-    return `${panel('选股链路', 'SELECTION PIPELINE', '从全市场共享快照到该个体实际决策候选的逐层裁剪',
+    return `${panel('选股链路', 'SELECTION PIPELINE', '各策略共用行情快照，分别按自己的交易条件选股',
         `<div class="cov-grid" data-k="cov">${[
           ['全市场标的池', c.scan_universe || 0, p.day || ''],
           ['共享快照本帧', c.frame || 0, `全帧 ${q.count || 0} 只`],
-          ['个体决策候选', c.focus || 0, `护栏上限 ${c.focus_limit || '-'}`],
+          ['本帧扫描范围', c.focus || 0, '只'],
           ['公共日线覆盖', c.bars_covered || 0, `${c.bars_coverage || '-'} · ${b.bars || 0} 条`],
           ['策略限定池', (c.fixed || []).length, '永不裁掉'],
           ['持仓保护', (c.holding || []).length, '永不裁掉'],
         ].map(([k,v,e]) => `<div class="cov" data-k="${esc(k)}"><small>${esc(k)}</small><b>${esc(v)}</b><em>${esc(e)}</em></div>`).join('')}</div>
-        <div class="rule-hero" data-k="hero" style="margin:0"><h3>为什么是这些票<span>可解释</span></h3>
-          <p>主体单点维护一帧全市场快照，按制度拆分为「±10% 主板个股」与「ETF T+0」两个市场；
-          个体只取属于自己市场的标的，再按成交额 × 振幅活跃度取 TOP ${c.focus_limit || '-'} 作为决策候选，
-          持仓与策略限定 universe 恒定保留以回避性能护栏误裁。ETF 个体全量喂给策略不做裁剪。
-          下表是该个体本轮可见的候选按成交额排序，与心跳中的「候选 N/M」一致。</p></div>
+        <div class="rule-hero" data-k="hero" style="margin:0"><h3>哪些标的会入选</h3>
+          <p>股票按成交额结合振幅排名，策略扫描前 ${esc(c.focus_limit || '-')} 只，并保留持仓和策略限定标的。ETF 策略扫描全部可见 ETF。
+          只有本策略实际发出开仓信号的标的才进入当日候选明细。同一标的重复入选会更新强度和次数，满仓或无卖一时也会记录。实际成交见「交易与复盘」。</p></div>
         ${(c.fixed || []).length || (c.holding || []).length
           ? `<div class="chips" data-k="chips" style="margin-top:12px">${(c.holding || []).map(x => `<span class="chip" style="background:var(--up-bg);color:var(--up)">持仓 ${esc(x)}</span>`).join('')}
             ${(c.fixed || []).map(x => `<span class="chip">限定 ${esc(x)}</span>`).join('')}</div>` : ''}`, 'd12')}
-      ${panel('候选明细', 'CANDIDATE BOARD', '按成交额排序 · 均价偏离为相对日内 VWAP' + (window.candidateChart ? ' · 点击任一行看日 K' : ''),
+      ${candidatePanel(d, false)}
+      ${panel('公共活跃榜', 'MARKET ACTIVITY', '本市场当前成交额前 24 只 · 均价偏离相对日内 VWAP' + (window.candidateChart ? ' · 点击任一行看日 K' : ''),
         `<div class="table-scroll" data-k="scroll" style="max-height:520px"><table class="cand-table"><thead><tr>
           <th>#</th><th>代码</th><th>名称</th><th>现价</th><th>涨跌</th><th>成交额</th>
           <th>换手</th><th>均价偏离</th><th>标记</th></tr></thead><tbody data-k="rows">
-        ${(c.top || []).map((x, i) => `<tr data-k="${esc(x.code)}">
-          <td class="mono" style="color:var(--dim)">${i+1}</td><td class="mono">${candidateCode(x, 'top')}</td>
+        ${candidateRows(c, 'market').map((x, i) => `<tr data-k="${esc(x.code)}">
+          <td class="mono" style="color:var(--dim)">${i+1}</td><td class="mono">${candidateCode(x, 'market')}</td>
           <td>${esc(x.name)}</td><td class="mono">${px(x.last)}</td>
           <td class="mono ${cls(x.chg_bp)}">${x.chg_bp >= 0 ? '+' : ''}${bp(x.chg_bp)}</td>
           <td class="mono">${yi(x.amount)}</td><td class="mono">${bp(x.turnover_bp)}</td>
           <td class="mono ${cls(x.vwap_dev_bp)}">${x.vwap_dev_bp >= 0 ? '+' : ''}${bp(x.vwap_dev_bp)}</td>
           <td>${x.holding ? '<span class="flag hold">持仓</span>' : ''}${x.fixed ? '<span class="flag fixed">限定池</span>' : ''}
             ${x.limit_up ? '<span class="flag lu">涨停</span>' : ''}${x.limit_down ? '<span class="flag ld">跌停</span>' : ''}</td></tr>`).join('')
-          || '<tr data-k="empty"><td colspan="9" class="empty">等待共享快照生成候选</td></tr>'}</tbody></table></div>`, 'd12')}
-      ${panel('当日候选备案池', 'WATCHLIST · TODAY', '记录当日入选标的和命中次数，下一交易日清空' + (window.candidateChart ? ' · 点击任一行看日 K' : ''),
-        `${d.strategy_key === 'full_board' ? `<div class="sizing-note" data-k="hero">
-          <b>单票全仓</b>　空仓时只买当轮第一顺位，预算为全部可用现金，含费按整手买入。持仓期间其他候选仅备案。
-          表格按最近入选时的强度排序，顺位来自入选当轮。强度和胜率仅供复盘，历史候选的预算不能相加。</div>`
-          : d.sizing?.cap_bp != null ? `<div class="sizing-note" data-k="hero">
-          <b>单票上限 ${bpv(d.sizing.cap_bp)}</b>　按最近一次入选的信号强度排序，顺位取自当轮有卖一的候选。同档只统计其他标的。
-          目标仓位条以单票上限为满格。预算逐只按扣除预留后的可用资金估算，不能相加。实际成交按整手取整并计入费用。</div>` : ''}
-        <div class="table-scroll" tabindex="0" aria-label="当日候选备案池" data-k="scroll" style="max-height:460px"><table class="cand-table watch-table" data-k="watch-table"><thead><tr>
-          <th>标的</th>${d.sizing ? '<th>新仓预算</th><th>信号强度</th><th>目标仓位</th><th>调整胜率</th><th>平仓记录</th>' : ''}
-          <th>备案价 / 涨跌</th><th>命中 / 首见</th><th>理由</th></tr></thead><tbody data-k="rows">
-        ${(d.watchlist?.top || []).map(w => watchRow(d,w)).join('')
-          || `<tr data-k="empty"><td colspan="${d.sizing ? 9 : 4}" class="empty">等待策略扫描候选</td></tr>`}</tbody></table></div>`, 'd12')}`;
+          || '<tr data-k="empty"><td colspan="9" class="empty">等待本市场行情快照</td></tr>'}</tbody></table></div>`, 'd12')}`;
   }
 
   async function loadHistory(direction) {
@@ -1875,9 +1890,7 @@
     if (link && window.candidateChart && S.view === 'agent' && S.detail?.id === S.agent) {
       if (!e.target.closest('button') && window.getSelection?.()?.toString()) return;
       const {candidate, group} = link.dataset, d = S.detail;
-      const rows = group === 'watch' ? d.watchlist?.top : group === 'brief'
-        ? d.candidates?.top?.slice(0, 12) : d.candidates?.top;
-      window.candidateChart.open(d.id, d.name, rows || [], candidate);
+      window.candidateChart.open(d.id, d.name, candidateRows(d.candidates || {}, group), candidate);
       return;
     }
     const action = e.target.closest('[data-pager]');

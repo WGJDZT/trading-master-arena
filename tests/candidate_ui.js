@@ -43,7 +43,10 @@ const $=id=>dialog.querySelector('#candidate'+id);
 $('Plot').clientWidth=720; $('Plot').clientHeight=410;
 const agent='gap', a='600467', b='513260', c='000001';
 const d={id:agent,name:'某个体',positions:0,positions_detail:[],candidates:{
-  top:[{code:a,name:'示例公司'},{code:b,name:'跨境ETF'}]},watchlist:{top:[{code:c,name:'备案公司'}]}};
+  day:'2026-11-25',count:2,focus:800,scan_universe:2800,frame:2500,bars_covered:900,
+  top:[{code:a,name:'示例公司',strength:84,last_m:627,held:true,last:13000,chg_bp:300,hits:2},
+    {code:b,name:'跨境ETF',strength:67,rank:0,last_m:575,hits:1}],
+  market_top:[{code:c,name:'公共榜示例',holding:true,amount:4000}]}};
 Object.assign(S,{agent,view:'agent',tab:'selection',detail:d});
 const button=(code,group='top')=>({dataset:{candidate:code,group},closest(s){
   return s==='[data-candidate]'||s==='button'?this:null;
@@ -66,10 +69,33 @@ function retry(){
 }
 
 (async()=>{
-  const selection=tabSelection(d);
+  const selection=tabSelection(d), brief=tabOverview(d);
   assert.match(selection,/data-candidate="600467" data-group="top"/);
-  assert.match(selection,/data-candidate="000001" data-group="watch"/);
-  assert.match(tabOverview(d),/data-candidate="513260" data-group="brief"/);
+  assert.match(selection,/候选明细[\s\S]*公共活跃榜[\s\S]*data-candidate="000001" data-group="market"/);
+  assert.equal(selection.match(/data-candidate="600467"/g).length,1);
+  assert.match(brief,/data-candidate="513260" data-group="brief"/);
+  assert.match(brief,/扫描范围 800 只[\s\S]*#\/agent\/gap\/selection/);
+  assert.doesNotMatch(brief,/公共榜示例|实际候选/);
+  for(const html of [selection,brief]){
+    for(const text of ['2026-11-25','本策略入选 2 只','84 分','入选价','10:27','2 次','已持仓','13.000','+3.00%','无卖一'])
+      assert(html.includes(text),text);
+  }
+  const other={...d,id:'other',candidates:{...d.candidates,count:0,top:[]}};
+  assert.match(tabSelection(other),/本策略当日暂无入选标的[\s\S]*公共榜示例/);
+  assert.doesNotMatch(tabOverview(other),/示例公司|公共榜示例|data-candidate/);
+  S.preview=true;
+  assert.match(tabOverview(other),/正在读取本策略/);
+  assert.doesNotMatch(tabOverview(other),/入选 0 只|暂无入选/);
+  S.preview=false;
+  other.candidates.partial=true;
+  assert.match(tabOverview(other),/当日记录不完整[\s\S]*暂无可核实[\s\S]*#\/agent\/other\/records/);
+  assert.doesNotMatch(tabSelection(other),/00:00|本策略当日暂无入选|入选 0 只/);
+  const many={...d,candidates:{...d.candidates,count:102,partial:true,since_m:606,
+    top:Array.from({length:102},(_,i)=>({code:String(610000+i),name:'合成标的'}))}};
+  assert.match(tabOverview(many),/可核实入选 102 只 · 展示前 12 只[\s\S]*10:06/);
+  assert.equal(tabOverview(many).match(/data-group="brief"/g).length,12);
+  assert.match(tabSelection(many),/展示前 100 只/);
+  assert.equal(tabSelection(many).match(/data-group="top"/g).length,100);
   assert(!selection.includes('data-point='));
   assert.equal(calls.length,0,'仅查看列表不应加载日线');
   window.tradePoints={active:()=>false,close(){}};
@@ -110,7 +136,9 @@ function retry(){
   await answer(calls.at(-1),data(a));
   assert.match($('Quote').innerHTML,/2,024 股/);
   $('Close').onclick();assert(!dialog.open);
-  click(button(c,'watch')); assert.match(calls.at(-1).url,/code=000001/);
+  click(button(c,'market')); assert.match(calls.at(-1).url,/code=000001/);
+  assert.equal($('Index').textContent,'1 / 1');
+  assert($('Prev').disabled && $('Next').disabled);
   for(let i=0;i<=6;i++){
     if(i)retry();
     await answer(calls.at(-1),{id:agent,code:c,bars:[],pending:true});
@@ -130,11 +158,20 @@ function retry(){
   assert(!dialog.open && calls.at(-1).opts.signal.aborted);
   await answer(calls.at(-1),data());
   assert(!dialog.open);assert.equal(timers.size,0);
+  S.detail=many;
+  for(const [group,last,n] of [['brief','610011',12],['top','610099',100]]){
+    click(button(last,group));
+    assert.equal($('Index').textContent,n+' / '+n);
+    assert($('Next').disabled);
+    $('Close').onclick();
+    assert(calls.at(-1).opts.signal.aborted);
+  }
+  S.detail=d;
   const before=calls.length;
   window.tradePoints.active=()=>true;
   click(button(b));assert.equal(calls.length,before);
   assert(calls.every(call=>call.url.startsWith('/api/candidate-bars?')));
   delete window.candidateChart;
   assert.doesNotMatch(tabSelection(d),/data-candidate=/);
-  console.log('PASS · 候选速览、明细、备案池、日 K 价量均线、ETF、键鼠、异步切换、后台暂停、补充上限与成交图隔离');
+  console.log('PASS · 策略入选、空名单、记录缺失、公共榜隔离、日 K 范围、ETF、键鼠、异步切换、后台暂停与成交图隔离');
 })().catch(e=>{console.error(e);process.exitCode=1;});
