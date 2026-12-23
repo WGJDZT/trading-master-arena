@@ -54,7 +54,7 @@ class _Index:
             if code:
                 self.names[code] = fill["name"]
                 self.by_code.setdefault(code, []).append(fill["id"])
-                self.by_day.setdefault((code, fill["day"]), []).append(fill["id"])
+                self.by_day.setdefault(code, {}).setdefault(fill["day"], []).append(fill["id"])
         self.executions = current
 
     def _remember(self, fill):
@@ -76,8 +76,10 @@ class _Index:
         return [found[i].copy() for i in ids]
 
     def for_day(self, db, code, day):
+        ids = self.by_day.get(code, {}).get(day, ())
+        if not ids:
+            return []
         start, end = clock.day_bounds(date.fromisoformat(day))
-        ids = self.by_day.get((code, day), ())
         return [f for f in self.rows(db, ids) if start <= f["ts"] < end]
 
     def page(self, db, code, before, ticket=0):
@@ -153,32 +155,41 @@ def _ledger(master, agent_id):
         yield db, index, seq
 
 
-def _series(agent_id, code, day, seq, fills):
+def _series(master, agent_id, code, day, seq, fills, now):
     # 先释放交易账本，再读取独立行情库。HTTP 请求不发起外网访问。
     series = minute_archive.load(code, day)
     if series.get("day") != day or series.get("code") != code:
         raise ValueError("分时数据与成交不符")
+    series = minute_archive.with_quote(series, getattr(master, "quote_cache", None), now)
     return dict(series, id=agent_id, fills=fills, fill_seq=seq)
 
 
 def read(master, agent_id: str, code: str = "", before: int = 0, ticket: int = 0,
-         *, include: str = "") -> dict:
+         *, include: str = "", today: bool = False) -> dict:
     if (not isinstance(code, str) or type(before) is not int or before < 0
             or type(ticket) is not int or ticket < 0):
         raise ValueError("标的或成交游标无效")
-    daily = []
+    now = clock.clock()
+    current = now.date().isoformat()
     with _ledger(master, agent_id) as (db, index, seq):
         result = index.page(db, code, before, ticket)
         fills, code = result["fills"], result["code"]
         if include == "intraday" and fills:
-            # 分时可跨 200 笔分页边界，成交日由所点流水决定。
-            focus = next((f for f in fills if f["id"] == ticket), fills[-1]) if ticket else fills[-1]
-            day = focus["day"]
+            # 成交流水指定的日期优先于持仓入口的今日默认值。目录与标记不限于本页。
+            day = current if today else fills[-1]["day"]
+            if ticket:
+                day = next(f["day"] for f in fills if f["id"] == ticket)
+            trade_days = sorted(index.by_day[code])
             daily = index.for_day(db, code, day)
     bars, asof = _bars(code, fills[-1]["day"]) if fills else ([], 0)
     result.update(id=agent_id, fill_seq=seq, bars=bars, bars_asof=asof)
     if include == "intraday":
-        result["intraday"] = _series(agent_id, code, day, seq, daily) if daily else None
+        result["intraday"] = None
+        if fills:
+            archived = {d for d in minute_archive.available_days(code) if d <= current}
+            result.update(today=current, trade_days=trade_days,
+                          days=sorted(archived.union(trade_days, [current])))
+            result["intraday"] = _series(master, agent_id, code, day, seq, daily, now)
     return result
 
 
@@ -190,11 +201,16 @@ def ledger_page(master, agent_id, before=0):
     return dict(id=agent_id, fill_seq=seq, fills=fills, has_more=len(rows) > 60)
 
 
-def intraday(master, agent_id, code, day):
+def intraday(master, agent_id, code, day, *, context=False):
     if day != date.fromisoformat(day).isoformat() or not code:
         raise ValueError("请指定交易日和标的")
+    now = clock.clock()
+    if context and day > now.date().isoformat():
+        raise ValueError("分时日期不能晚于今天")
     with _ledger(master, agent_id) as (db, index, seq):
+        if code not in index.by_code:
+            raise KeyError("该个体没有此标的的成交")
         fills = index.for_day(db, code, day)
-    if not fills:
+    if not fills and not context:
         raise KeyError("当日无该标的成交")
-    return _series(agent_id, code, day, seq, fills)
+    return _series(master, agent_id, code, day, seq, fills, now)

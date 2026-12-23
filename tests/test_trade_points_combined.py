@@ -72,11 +72,84 @@ class TestCombinedChart(unittest.TestCase):
         self.assertEqual(page["intraday"]["points"], [[570, 1000]])
         current = self.combined()
         self.assertEqual(len(current["fills"]), 200)
+        self.assertEqual(current["trade_days"], [OLD, DAY])
         self.assertEqual(len(current["intraday"]["fills"]), 605)
         self.assertEqual(current["intraday"]["points"], [[570, 1050]])
         self.assertEqual(self.combined(before=2)["intraday"]["day"], OLD)
         self.assertIsNone(self.combined(before=1)["intraday"])
         self.assertNotIn("intraday", tp.read(self.master, "a"))
+
+    def test_browse_untraded_dates_from_archive_without_fabricating_fills(self):
+        self.fill(day=OLD)
+        before, after = "2026-12-17", DAY
+        now = datetime(2026, 12, 22, 11, 0, tzinfo=clock.CN)
+        self.quotes(1000, before)
+        # 模拟历史持仓日已退出全市场保留范围，另有其它标的独有的交易日。
+        with minutes._writer() as db:
+            db.execute("INSERT INTO full_days VALUES(20261222)")
+            db.executemany("INSERT INTO samples VALUES(?,?,?,?,?,?)", [
+                (20261221, 802, int(CODE), 20, 1100, 1000),
+                (20261216, 570, 513001, 20, 1200, 1000)])
+        with patch.object(clock, "clock", return_value=now):
+            page = self.combined()
+            self.assertEqual(page["trade_days"], [OLD])
+            self.assertEqual(page["days"], [before, OLD, after, "2026-12-22"])
+            for day, expected in [(before, [[570, 1000]]), (after, [[802, 1100]])]:
+                series = tp.intraday(self.master, "a", CODE, day, context=True)
+                self.assertEqual(series["points"], expected)
+                self.assertEqual(series["fills"], [])
+            self.quotes(1020, "2026-12-16")
+            self.assertEqual(self.combined()["days"][0], "2026-12-16")
+
+    def test_unflushed_live_minute_does_not_write_or_modify_cached_archive(self):
+        self.fill(day=OLD)
+        self.quotes(1000)
+        now = datetime(2026, 12, 21, 9, 31, 15, tzinfo=clock.CN)
+        stamp = int(now.timestamp())
+        quote = SimpleNamespace(code=CODE, ts=stamp, last=1070, prev=900)
+        cache = self.master.quote_cache = Mock()
+        cache.published_frame.return_value = ({CODE: quote}, 1, stamp)
+        with patch.object(clock, "clock", return_value=now), \
+                patch.object(clock, "cached_calendar_day", return_value=(True, "测试")):
+            chart = self.combined(today=True)["intraday"]
+            self.assertEqual(chart["points"], [[570, 1000], [571, 1070]])
+            self.assertEqual((chart["quote_ts"], chart["live"], chart["fills"]), (stamp, True, []))
+            quote.last = 1080
+            updated = tp.intraday(self.master, "a", CODE, DAY, context=True)
+            self.assertEqual(updated["points"], [[570, 1000], [571, 1080]])
+            self.assertEqual(minutes.load(CODE, DAY)["points"], [[570, 1000]])
+            self.assertEqual(self.combined()["intraday"]["day"], OLD)
+            self.assertEqual(cache.published_frame.call_count, 2)
+            cache.get.assert_not_called()
+
+    def test_live_windows_and_stale_or_wrong_quotes(self):
+        now = datetime(2026, 12, 21, 13, 0, 0, tzinfo=clock.CN)
+        stamp = int(now.timestamp())
+        base = dict(code=CODE, day=DAY, prev=0, points=[], source="")
+        quote = SimpleNamespace(code=CODE, ts=stamp, last=1100, prev=1000)
+        cache = Mock()
+        cache.published_frame.return_value = ({CODE: quote}, 1, stamp)
+        with patch.object(clock, "cached_calendar_day", return_value=(True, "测试")):
+            for hour, minute, expected in [(9, 24, False), (9, 25, True), (11, 31, True),
+                                           (11, 32, False), (12, 59, True), (15, 1, True), (15, 2, False)]:
+                chart = minutes.with_quote(base, None, now.replace(hour=hour, minute=minute))
+                self.assertEqual(chart["live"], expected)
+            for ts in (stamp-86400, stamp-5400, stamp-1, stamp+1):
+                quote.ts = ts
+                self.assertEqual(minutes.with_quote(base, cache, now)["quote_ts"], 0)
+            quote.ts = stamp
+            quote.code = "513001"
+            self.assertEqual(minutes.with_quote(base, cache, now)["points"], [])
+            quote.code = CODE
+            self.assertEqual(minutes.with_quote(base, cache, now)["prev"], 1000)
+            changed = minutes.with_quote(dict(base, points=[[780, 1000]]), cache, now)
+            self.assertEqual(changed["points"], [[780, 1100]])
+            self.assertFalse(minutes.with_quote(dict(base, day="2026-12-20"), cache,
+                                                 now.replace(day=20))["live"])
+        with patch.object(clock, "cached_calendar_day", return_value=(False, "休市")):
+            chart = minutes.with_quote(base, cache, now)
+            self.assertFalse(chart["live"])
+            self.assertEqual(chart["points"], [])
 
     def test_one_transaction_cache_and_commit_invalidation(self):
         self.fill(2)

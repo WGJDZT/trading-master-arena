@@ -140,7 +140,7 @@ class MinuteArchiveTests(unittest.TestCase):
         db.execute("INSERT INTO fills(ts,day,code,side,qty) VALUES(?,?,?,?,?)",
                    (ts, f"2026-12-{day}", f"{code:06d}", "买入" if qty > 0 else "卖出", abs(qty)))
 
-    def test_old_holding_days_and_only_observation_closes_survive(self):
+    def test_old_holding_days_trade_neighbors_and_observation_closes_survive(self):
         self.expired_samples(range(1, 12))
         agent, db = self.ledger("one")
         with db:
@@ -157,12 +157,13 @@ class MinuteArchiveTests(unittest.TestCase):
             self.trade(db, 8, 17, -100)
             self.trade(db, 9, 21, 100)
             self.trade(db, 9, 21, -100)
+            self.trade(db, 10, 22, 100)  # 21 日为建仓前一交易日，2 号标的在上周五清仓
         raw = list(db.iterdump())
         archive._prune([agent])
         self.assertEqual(raw, list(db.iterdump()))
         for c in range(1, 12):
             with self.subTest(code=c):
-                expected = [570, 899, 900] if c in (1, 9) else [900] if c in (2, 3, 4, 8) else []
+                expected = [570, 899, 900] if c in (1, 2, 9, 10) else [900] if c in (3, 4, 8) else []
                 record = archive.load(f"{c:06d}", DAY)
                 self.assertEqual([m for m, px in record["points"]], expected)
                 self.assertEqual(len(archive.load(f"{c:06d}", "2026-12-22")["points"]), 3)

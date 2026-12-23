@@ -862,12 +862,12 @@
   }
 
   // ---------- 个体巡检页 ----------
-  function pointLink(row, agent, name, label = '') {
+  function pointLink(row, agent, name, label = '', today = false) {
     const title = row.code ? esc(row.code) + ' ' + esc(row.name) : '';
     if (!agent || !window.tradePoints) return label ? '' : title;
     return `<button type="button" class="trade-link" data-agent="${esc(agent)}" data-trader="${esc(name)}"
       data-point="${esc(row.code || '')}" data-ticket="${esc(row.id || '')}" aria-haspopup="dialog"
-      title="查看${esc(name)} ${title} 的成交买卖点">${label || title + ' <small>B/S</small>'}</button>`;
+      ${today ? 'data-today="1"' : ''} title="查看${esc(name)} ${title} 的分时与买卖点">${label || title + ' <small>B/S</small>'}</button>`;
   }
 
   function hero(d) {
@@ -992,7 +992,7 @@
         ${window.tradeStudy?.plan(p) || ''}
         <div class="pos-foot" data-k="f1"><span>建仓 ${esc(p.buy_day)} ${hhmm(p.buy_ts)}</span><span>峰值 ${px(p.peak)}</span>
           <span>${p.t0 ? 'T+0 当日可卖' : 'T+1 次日可卖'}</span>
-          ${pointLink(p, d.id, d.name, 'B/S 买卖点')}</div>
+          ${pointLink(p, d.id, d.name, '今日分时 · B/S 买卖点', true)}</div>
       </div>`; }).join('')}</div>`;
   }
 

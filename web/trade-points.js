@@ -15,7 +15,8 @@
   const note = f => `${f.day} ${time(f.ts)}  ${f.side}  ${price(f.price)} × ${f.qty}`;
   const body = $('#ptBody');
   let agent, data, focus, view, req, page = [], resizeTimer;
-  let minuteData, minuteReq;
+  // 查看日期与所选流水分开。翻到未成交日仍能回到原先选中的那一笔。
+  let chartDay, minuteData, minuteReq, liveTimer, polling;
   let playAt = null, playTimer = null, playStart = 0, playEnd = 241, speed = 1, pinned;
   let kStart, kCount, drag, shown, studied, rows = [], railLimited, countText;
   const charts = new Map(), latest = new Map();
@@ -24,14 +25,16 @@
   function pointButton(target) {
     return target.closest('[data-point]') || target.closest('tr')?.querySelector('[data-point]');
   }
-  function keyOf(id, code, ticket, before) {
-    return new URLSearchParams({agent:id, code, ticket:String(ticket || 0),
-      before:String(before || 0), include:'intraday'}).toString();
+  function keyOf(id, code, ticket, before, today) {
+    const params = new URLSearchParams({agent:id, code, ticket:String(ticket || 0),
+      before:String(before || 0), include:'intraday'});
+    if (today && !ticket) params.set('today', '1');
+    return params.toString();
   }
-  function validDay(s, id, code, f) {
-    return s?.id === id && s.code === code && s.day === f.day && Array.isArray(s.points) &&
-      Array.isArray(s.fills) && s.fills.some(x => x.id === f.id) &&
-      s.fills.every(x => x.day === f.day && x.code === code);
+  function validDay(s, id, code, day, f) {
+    return s?.id === id && s.code === code && s.day === day && Array.isArray(s.points) &&
+      Array.isArray(s.fills) && (day !== f.day || s.fills.some(x => x.id === f.id)) &&
+      s.fills.every(x => x.day === day && x.code === code);
   }
   function invalidate(id) {
     for (const [key, entry] of charts) if (entry.value.id === id) charts.delete(key);
@@ -52,7 +55,8 @@
             (ticket && !result.fills.some(f => f.id === ticket))) throw Error('wrong ledger');
         const f = result.fills.find(f => f.id === ticket) || result.fills.at(-1);
         const s = result.intraday;
-        if (f && validDay(s, id, result.code, f) && s.fill_seq === result.fill_seq &&
+        const day = key.includes('today=1') && result.today || f?.day;
+        if (f && validDay(s, id, result.code, day, f) && s.fill_seq === result.fill_seq &&
             s.points.length && result.fill_seq >= (latest.get(id) || 0)) {
           charts.set(key, {time:Date.now(), value:result});
           if (charts.size > 20) charts.delete(charts.keys().next().value);
@@ -70,7 +74,7 @@
     hoverTimer = setTimeout(() => {
       if (!b.isConnected || dialog.open || warm) return;
       const {agent:id, point:code, ticket} = b.dataset;
-      const key = keyOf(id, code, +ticket);
+      const key = keyOf(id, code, +ticket, 0, b.dataset.today);
       if (recent(key)) return;
       const task = warm = request(id, code, +ticket, key);
       task.promise.catch(() => {}).finally(() => { if (warm === task) warm = null; });
@@ -79,6 +83,7 @@
   document.addEventListener('pointerout', () => clearTimeout(hoverTimer));
   function clearDay() {
     resetView();
+    stopLive();
     minuteReq?.abort(); minuteReq = minuteData = null;
   }
   const close = () => {
@@ -111,7 +116,7 @@
     agent = button.dataset.agent;
     $('#ptAgent').textContent = button.dataset.trader || agent;
     if (!dialog.open) dialog.showModal();
-    load(button.dataset.point, [], Number(button.dataset.ticket));
+    load(button.dataset.point, [], Number(button.dataset.ticket), false, button.dataset.today === '1');
   });
   $('#ptClose').onclick = close;
   dialog.addEventListener('cancel', e => { e.preventDefault(); close(); });
@@ -121,11 +126,11 @@
       if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) close();
     }
   });
-  async function load(code, cursors = [], ticket = 0, first = false) {
+  async function load(code, cursors = [], ticket = 0, first = false, today = false, restoreDay = '') {
     clearDay();
     req?.abort();
     clearTimeout(hoverTimer);
-    const id = agent, key = keyOf(id, code, ticket, cursors.at(-1));
+    const id = agent, key = keyOf(id, code, ticket, cursors.at(-1), today);
     let result = recent(key);
     if (warm && warm.key !== key) { warm.controller.abort(); warm = null; }
     const task = result ? null : warm || request(id, code, ticket, key);
@@ -146,8 +151,9 @@
         return;
       }
       focus = first ? data.fills[0] : data.fills.find(f => f.id === ticket) || data.fills.at(-1);
+      chartDay = (today && !ticket && data.today) || restoreDay || focus.day;
       const s = result.intraday;
-      if (validDay(s, id, result.code, focus) && s.fill_seq === result.fill_seq) minuteData = s;
+      if (validDay(s, id, result.code, chartDay, focus) && s.fill_seq === result.fill_seq) minuteData = s;
       view = 'minute';
       render();
       if (latest.get(id) > data.fill_seq) $('#ptRefresh').textContent = '有新成交 · 更新';
@@ -155,7 +161,7 @@
       if (req !== controller) return;
       data = null;
       body.innerHTML = '<div class="pt-message" role="alert">读取成交失败，请重试。<br><button id="ptRetry">重新读取</button></div>';
-      $('#ptRetry').onclick = () => load(code, cursors, ticket);
+      $('#ptRetry').onclick = () => load(code, cursors, ticket, first, today, restoreDay);
     } finally {
       if (req === controller) req = null;
     }
@@ -168,10 +174,17 @@
       <select id="ptCode" aria-label="选择成交标的">${data.symbols.map(s => `<option value="${esc(s.code)}"
         ${s.code === data.code ? 'selected' : ''}>${esc(s.name)}　${esc(s.code)} · ${s.count} 笔</option>`).join('')}</select>
       <div class="pt-jump"><button id="ptPrev" title="上一笔成交，方向键左">‹ 上一笔</button><button id="ptNext" title="下一笔成交，方向键右">下一笔 ›</button></div>
-      <div class="pt-switch"><button data-view="minute">当日分时</button><button data-view="day" ${data.bars.length ? '' : 'disabled'}>日 K</button><button data-view="fills">逐笔成交</button></div>
+      <div class="pt-switch"><button data-view="minute">分时</button><button data-view="day" ${data.bars.length ? '' : 'disabled'}>日 K</button><button data-view="fills">逐笔成交</button></div>
       <button id="ptRefresh">刷新</button></div>
       <div class="pt-grid">
         <div class="pt-main">
+          <div id="ptDates" role="group" aria-label="切换分时日期">
+            <button id="ptDayPrev" title="上一个可查看日期">‹ 上一日</button>
+            <select id="ptDate" aria-label="分时日期"></select>
+            <button id="ptDayNext" title="下一个可查看日期">下一日 ›</button>
+            <button id="ptFillDay">成交日</button>
+            <button id="ptToday">今日</button>
+          </div>
           <div class="pt-key"></div>
           <div id="ptPlot" tabindex="0" aria-label="成交价格图，可用左右方向键选择成交"></div>
           <div id="ptPlayback" hidden>
@@ -193,7 +206,7 @@
           <div id="ptInfo" aria-live="polite"></div>
         </div>
         <aside class="pt-rail">
-          <div class="pt-rail-top"><b>成交明细</b><span id="ptCount">${countText}</span></div>
+          <div class="pt-rail-top"><b>跨日成交</b><span id="ptCount">${countText}</span></div>
           <div id="ptRows">${fs.slice().reverse().map(f => `<button data-fill="${f.id}" aria-label="${esc(note(f))}">
             ${token(f)}<span>${esc(f.day.slice(5))}　${time(f.ts)}<strong>${price(f.price)} <small>× ${f.qty.toLocaleString('zh-CN')}</small></strong></span>
           </button>`).join('')}</div>
@@ -202,10 +215,13 @@
             <button id="ptOld" ${data.has_more ? '' : 'disabled'}>更早</button></div>` : ''}
         </aside>
       </div>`;
-    $('#ptCode').onchange = e => load(e.target.value);
+    $('#ptCode').onchange = e => load(e.target.value, [], 0, false, chartDay === data.today);
     $('#ptRefresh').onclick = () => {
       invalidate(agent);
-      load(data.code, [], latest.get(agent) > data.fill_seq ? 0 : focus.id);
+      const current = view === 'minute' && chartDay === data.today;
+      const newer = latest.get(agent) > data.fill_seq;
+      load(data.code, [], newer || (current && focus.day !== chartDay) ? 0 : focus.id, false, current,
+        view === 'minute' && chartDay !== focus.day ? chartDay : '');
     };
     if ($('#ptOld')) {
       $('#ptOld').onclick = () => load(data.code, page.concat(fs[0].id));
@@ -214,7 +230,8 @@
     rows = fs.map(f => [f, $('#ptRows').querySelector(`[data-fill="${f.id}"]`)]);
     railLimited = false;
     setControls();
-    select(focus, true);
+    setupDates();
+    draw();
   }
 
   body.addEventListener('click', e => {
@@ -246,12 +263,13 @@
   });
 
   function select(f, reveal) {
-    if (!f || (playAt !== null && (f.day !== focus.day || minuteIndex(minuteOf(f)) > playAt))) return;
+    if (!f || (playAt !== null && (f.day !== chartDay || minuteIndex(minuteOf(f)) > playAt))) return;
     if (playAt !== null) {
       pause();
       pinned = f;
     }
     focus = f;
+    chartDay = f.day;
     drag = kStart = null;
     showInfo(f, reveal);
     draw();
@@ -263,7 +281,9 @@
     const rail = $('#ptRows');
     rail.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed','false');
     if (!f) {
-      $('#ptInfo').textContent = '截至当前回放时间暂无成交';
+      $('#ptInfo').textContent = playAt !== null ? '截至当前回放时间暂无成交'
+        : minuteData?.loading ? '正在读取分时…' : minuteData?.error ? '暂时无法确认当日成交'
+        : chartDay + '  本个体当日无成交，可选择其他日期或返回成交日查看买卖点。';
       return;
     }
     const row = rail.querySelector(`[data-fill="${f.id}"]`);
@@ -330,12 +350,56 @@
     $('#ptCenter').onclick = () => { kStart = kCount = null; draw(); };
   }
 
+  function nextIndex(delta) {
+    const fs = data.fills;
+    if (view === 'minute' && chartDay !== focus.day) {
+      const at = shown ? fs.findIndex(f => f.id === shown.id) : -1;
+      if (at >= 0) return at + delta;
+      if (delta < 0) return fs.findLastIndex(f => f.day < chartDay);
+      const next = fs.findIndex(f => f.day > chartDay);
+      return next === -1 ? fs.length : next;
+    }
+    return fs.indexOf(focus) + delta;
+  }
+
   function move(delta) {
     if (playAt !== null) return;
-    const fs = data.fills, i = fs.indexOf(focus) + delta;
+    const fs = data.fills, i = nextIndex(delta);
     if (fs[i]) select(fs[i], true);
     else if (i < 0 && data.has_more) load(data.code, page.concat(fs[0].id));
     else if (i >= fs.length && page.length) load(data.code, page.slice(0,-1), 0, true);
+  }
+
+  function setupDates() {
+    const traded = new Set(data.trade_days || data.fills.map(f => f.day));
+    const days = [...new Set([...(data.days || []), ...traded, chartDay, data.today].filter(Boolean))].sort();
+    data.days = days;
+    $('#ptDate').innerHTML = days.map(d =>
+      `<option value="${esc(d)}">${esc(d)}${traded.has(d) ? ' · 成交' : ''}</option>`).join('');
+    function browse(day) {
+      if (!day || !days.includes(day)) return;
+      clearDay();
+      chartDay = day;
+      draw();
+    }
+    $('#ptDate').onchange = e => browse(e.target.value);
+    $('#ptDayPrev').onclick = () => browse(days[days.indexOf(chartDay)-1]);
+    $('#ptDayNext').onclick = () => browse(days[days.indexOf(chartDay)+1]);
+    $('#ptToday').onclick = () => {
+      if (beijingDate() !== data.today) load(data.code, [], 0, false, true);
+      else browse(data.today);
+    };
+    $('#ptFillDay').onclick = () => browse(focus.day);
+    $('#ptToday').hidden = !data.today;
+  }
+
+  function syncDates() {
+    $('#ptDate').value = chartDay;
+    $('#ptDayPrev').disabled = data.days[0] === chartDay;
+    $('#ptDayNext').disabled = data.days.at(-1) === chartDay;
+    $('#ptToday').setAttribute('aria-pressed', String(chartDay === data.today));
+    $('#ptFillDay').setAttribute('aria-pressed', String(chartDay === focus.day));
+    $('#ptFillDay').title = '返回所选成交 ' + focus.day + ' ' + time(focus.ts);
   }
 
   function syncReplay(s) {
@@ -363,7 +427,7 @@
     if (review || railLimited) {
       let count = 0;
       for (const [f, row] of rows) {
-        const hide = review && (f.day !== focus.day || minuteIndex(minuteOf(f)) > playAt);
+        const hide = review && (f.day !== chartDay || minuteIndex(minuteOf(f)) > playAt);
         if (row.hidden !== hide) row.hidden = hide;
         if (!hide) count++;
       }
@@ -372,10 +436,9 @@
       if ($('#ptPages')) $('#ptPages').hidden = review;
       railLimited = review;
     }
-    const i = data.fills.indexOf(focus);
-    $('#ptPrev').disabled = review || (i === 0 && !data.has_more);
-    $('#ptNext').disabled = review || (i === data.fills.length - 1 && !page.length);
-    if (selected !== shown || (studied && (review || view !== 'minute'))) showInfo(selected, true);
+    if (!selected || selected !== shown || (studied && (review || view !== 'minute'))) showInfo(selected, true);
+    $('#ptPrev').disabled = review || (nextIndex(-1) < 0 && !data.has_more);
+    $('#ptNext').disabled = review || (nextIndex(1) >= data.fills.length && !page.length);
   }
 
   function minuteOf(f) {
@@ -383,57 +446,126 @@
     return local.getUTCHours()*60 + local.getUTCMinutes() + local.getUTCSeconds()/60;
   }
 
-  // 换交易日、重试或旧服务未合并返回时再读取分时。
-  function requestDay() {
-    const code = data.code, day = focus.day;
-    if (minuteData?.day === day && minuteData.code === code) return;
+  function stopLive() {
+    clearTimeout(liveTimer);
+    liveTimer = null;
+    if (polling) {
+      minuteReq?.abort();
+      minuteReq = null;
+      polling = false;
+    }
+  }
+
+  function canFollow() {
+    return dialog.open && !document.hidden && data?.today && chartDay === data.today &&
+      view === 'minute' && playAt === null;
+  }
+
+  const beijingDate = () => new Date(Date.now() + 28800000).toISOString().slice(0,10);
+  function refreshToday() {
+    if (!canFollow() || minuteReq) return;
+    if (beijingDate() !== data.today) load(data.code, [], 0, false, true);
+    else requestDay(true);
+  }
+
+  function follow() {
+    if (!canFollow()) { stopLive(); return; }
+    if (minuteReq || liveTimer != null) return;
+    let delay = 5000;
+    if (!minuteData?.live && !minuteData?.error) {
+      // 盘前和午休仅设本地闹钟，开盘后由服务端判断当天是否需要继续。
+      const bj = new Date(Date.now() + 28800000);
+      if (bj.toISOString().slice(0,10) !== chartDay) return;
+      const m = bj.getUTCHours()*60 + bj.getUTCMinutes();
+      const next = m < 570 ? 570 : m < 780 ? 780 : 1440 + 570;
+      delay = (next * 60 - m * 60 - bj.getUTCSeconds() + 1) * 1000;
+    }
+    liveTimer = setTimeout(() => {
+      liveTimer = null;
+      refreshToday();
+    }, delay);
+  }
+  document.addEventListener('visibilitychange', () => {
+    stopLive();
+    refreshToday();
+  });
+
+  // 当日只轮询正在看的这一张分时，不重新加载整页账本。保留上次成功的图到新帧到达。
+  function requestDay(refresh = false) {
+    const code = data.code, day = chartDay;
+    if (!refresh && minuteData?.day === day && minuteData.code === code) return;
+    stopLive();
     minuteReq?.abort();
     const controller = minuteReq = new AbortController();
-    minuteData = {day,code,loading:true};
+    polling = refresh;
+    if (!refresh) minuteData = {day,code,loading:true};
     const timer = setTimeout(() => controller.abort(), 12000);
     const query = new URLSearchParams({agent,code,day});
-    fetch('/api/intraday?' + query,{signal:controller.signal,cache:'no-store'})
-      .then(r => { if (!r.ok) throw Error(); return r.json(); })
-      .then(s => {
+    if (data.today) query.set('context','1');
+    const headers = {};
+    if (refresh && minuteData.etag) headers['If-None-Match'] = minuteData.etag;
+    let changed = true;
+    fetch('/api/intraday?' + query,{signal:controller.signal,cache:'no-store',headers})
+      .then(async r => {
+        if (r.status === 304 && minuteData?.etag) {
+          if (minuteReq === controller) {
+            changed = !!minuteData.stale;
+            minuteData.stale = false;
+          }
+          return;
+        }
+        if (!r.ok) throw Error();
+        const s = await r.json();
         if (minuteReq !== controller) return;
-        if (!validDay(s, agent, code, focus)) throw Error();
-        minuteData = s;
+        if (!validDay(s, agent, code, day, focus) || s.fill_seq < data.fill_seq) throw Error();
+        minuteData = {...s,etag:r.headers?.get('ETag')};
+        if (s.fill_seq > data.fill_seq) window.tradePoints.check(s);
       })
       .catch(() => {
-        if (minuteReq === controller) minuteData = {day,code,error:true};
+        if (minuteReq !== controller) return;
+        if (refresh && minuteData.points?.length) minuteData = {...minuteData,stale:true};
+        else minuteData = {day,code,error:true};
       })
       .finally(() => {
         clearTimeout(timer);
         if (minuteReq !== controller) return;
         minuteReq = null;
-        if (dialog.open && data && focus.day === day && view === 'minute') draw();
+        polling = false;
+        if (dialog.open && data && chartDay === day && view === 'minute') {
+          if (changed) draw();
+          else follow();
+        }
       });
   }
 
   function drawDay(plot) {
+    syncDates();
     requestDay();
+    follow();
     const s = minuteData;
     const hint = $('#ptHint'), key = $('.pt-key');
     syncReplay(s);
     const through = playAt === null ? Infinity : tradingMinute(playAt);
-    const allFills = s.fills || data.fills.filter(f => f.day === focus.day);
+    const allFills = s.fills || data.fills.filter(f => f.day === chartDay);
     const fills = playAt === null ? allFills : allFills.filter(f => minuteIndex(minuteOf(f)) <= playAt);
-    const current = playAt === null ? focus : fills.find(f => f.id === pinned?.id) || fills.at(-1);
+    const current = playAt === null && focus.day === chartDay
+      ? focus : fills.find(f => f.id === pinned?.id) || fills.at(-1);
     updateRail(current);
     const buys = fills.filter(buy).length;
     key.innerHTML = `<span><b class="pt-side pt-B">B</b>买入 ${buys} 笔</span>
-      <span><b class="pt-side pt-S">S</b>卖出 ${fills.length-buys} 笔</span><span>${esc(focus.day)}　分时</span>`;
+      <span><b class="pt-side pt-S">S</b>卖出 ${fills.length-buys} 笔</span><span>${esc(chartDay)}　分时</span>`;
     if (s.loading || s.error || !s.points?.length) {
       plot.innerHTML = `<div class="pt-message" role="status">${s.loading ? '正在读取当日分时…' :
         s.error ? '分时读取失败' : '此日暂无可核验的分钟行情'}${s.loading ? '' :
         '<br><button data-retry>重试</button>　<button data-view="fills">查看成交点</button>'}</div>`;
-      hint.textContent = '下方显示所选成交的实际价格和时间';
+      hint.textContent = current ? '下方显示所选成交的实际价格和时间' :
+        s.loading ? '' : s.error ? '未能取得此日行情，可重试或选择其他日期' : '可切换到其他日期查看分时';
       return;
     }
     // 查看完整分时才展示事后点评。播放、暂停和拖动进度时清除原来的点评。
-    if (playAt === null && studied !== focus && window.tradeStudy?.mark) {
-      window.tradeStudy?.mark?.($('#ptInfo'), focus, s.points);
-      studied = focus;
+    if (current && playAt === null && studied !== current && window.tradeStudy?.mark) {
+      window.tradeStudy.mark($('#ptInfo'), current, s.points);
+      studied = current;
     }
     const W = Math.max(230, plot.clientWidth), H = Math.max(245, plot.clientHeight);
     const font = Math.max(12,Math.round(parseFloat(getComputedStyle(dialog).fontSize)*.84));
@@ -446,6 +578,13 @@
     const x = m => L+(R-L)*minuteIndex(m)/241;
     const y = p => (B+T)/2 - (p-center)*(B-T)/(2*range);
     const pct = p => ((p>prev?'+':'')+((p/prev-1)*100).toFixed(2)+'%');
+    if (points.length) {
+      const [m,p] = points.at(-1);
+      const at = playAt === null && s.quote_ts ? time(s.quote_ts) : stamp(m);
+      const state = playAt !== null ? '回放' : s.stale ? '更新失败' : s.live && s.quote_ts ? '盘中' : '截至';
+      key.innerHTML += `<span class="pt-quote">${state} ${at}
+        <strong class="${!prev || p===prev ? '' : p>prev ? 'up' : 'down'}">${price(p)} ${prev ? pct(p) : ''}</strong></span>`;
+    }
     let grid='', line='', markers='', selected='', last=-100;
     for (let i=-2; i<=2; ++i) {
       const p = center + i*range/2;
@@ -498,7 +637,8 @@
       <circle id="ptDot" opacity="0" r="4" fill="#91eaff" stroke="#061526" pointer-events="none"/>
       </svg>`;
     const status = [s.source, prev ? '前收 '+price(prev) : '', points.length+' 个分钟点',
-      playAt !== null ? '回放至 '+stamp(through) : s.points.length<242?'未覆盖全天':'', '标记取实际成交价'].filter(Boolean).join(' · ');
+      playAt !== null ? '回放至 '+stamp(through) : s.live ? '自动更新' : s.points.length<242?'未覆盖全天':'',
+      fills.length ? '标记取实际成交价' : ''].filter(Boolean).join(' · ');
     hint.textContent = status;
     const map = new Map(points);
     plot.onpointermove = e => {
@@ -511,7 +651,7 @@
       cursor.setAttribute('d',p ? `M${x(m)} ${T}V${B}` : '');
       dot.setAttribute('opacity',p?'1':'0');
       if (p) { dot.setAttribute('cx',x(m)); dot.setAttribute('cy',y(p)); }
-      hint.textContent = p ? `${focus.day}　${stamp(m)}　${price(p)} 元　${prev?pct(p):''}` : status;
+      hint.textContent = p ? `${chartDay}　${stamp(m)}　${price(p)} 元　${prev?pct(p):''}` : status;
     };
     plot.onpointerleave = () => {
       $('#ptCursor')?.setAttribute('d',''); $('#ptDot')?.setAttribute('opacity','0');
@@ -576,7 +716,9 @@
     plot.onpointercancel = plot.onlostpointercapture = plot.onpointerleave = null;
     plot.dataset.mode = view;
     $('#ptZoom').hidden = view !== 'day';
+    $('#ptDates').hidden = view !== 'minute';
     if (view === 'minute') return drawDay(plot);
+    stopLive();
     $('#ptPlayback').hidden = true;
     updateRail(focus);
     const daily = view === 'day', bars = new Map(data.bars.map(b => [b.day, b]));

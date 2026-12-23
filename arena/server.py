@@ -356,13 +356,14 @@ class Handler(BaseHTTPRequestHandler):
                     if not 0 <= before < 2**63 or not 0 <= ticket < 2**63 or (ticket and before):
                         raise ValueError("invalid cursor")
                     if path == "/api/intraday":
-                        points = trade_points.intraday(m, agent_id, code, (q.get("day") or [""])[0])
+                        points = trade_points.intraday(m, agent_id, code, (q.get("day") or [""])[0],
+                                                      context=q.get("context") == ["1"])
                     elif path == "/api/ledger-page":
                         points = trade_points.ledger_page(m, agent_id, before)
                     else:
                         include = (q.get("include") or [""])[0]
                         points = trade_points.read(m, agent_id, code, before, ticket,
-                                                   include=include)
+                                                   include=include, today=q.get("today") == ["1"])
                 except KeyError:
                     return self._json(dict(error="not_found"), 404)
                 except ValueError:

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlencode
 
-from arena import clock, databank, store
+from arena import clock, databank, minute_archive, store
 from arena.account import Fill
 from arena.server import Server
 
@@ -63,6 +63,7 @@ class TestTradePointsHTTP(unittest.TestCase):
             return real_connection(address, *args, **kwargs)
 
         for override in (patch.object(databank, "DB", root / "bars.sqlite3"),
+                         patch.object(minute_archive, "DB", root / "minutes.sqlite3"),
                          patch.object(store, "connect", readonly),
                          patch.object(socket, "create_connection", local_only)):
             override.start()
@@ -137,6 +138,35 @@ class TestTradePointsHTTP(unittest.TestCase):
             older = self.get("intraday", agent="first", code=CODE, day=PREVIOUS)
             self.assertEqual(ids(older), [1])
             self.get("intraday", agent="first", code=CODE, day=TODAY, expected=(400, 404))
+
+    def test_holding_opens_today_and_ticket_stays_on_its_trade_day(self):
+        now = datetime.fromisoformat(TODAY + "T10:00").replace(tzinfo=clock.CN)
+        with patch.object(clock, "clock", return_value=now), \
+                patch.object(clock, "cached_calendar_day", return_value=(True, "测试")):
+            args = dict(agent="first", code=OTHER, include="intraday", today=1)
+            held = self.get("trade-points", **args)
+            self.assertEqual(held["trade_days"], [PREVIOUS])
+            self.assertEqual(held["days"], [PREVIOUS, TODAY])
+            self.assertEqual(held["today"], TODAY)
+            today = self.get("intraday", agent="first", code=OTHER, day=TODAY, context=1)
+            self.assertEqual(held["intraday"], today)
+            self.assertEqual((today["day"], today["fills"], today["points"]), (TODAY, [], []))
+            self.assertTrue(today["live"])
+            ticket = self.get("trade-points", ticket=2, **args)
+            self.assertEqual(ticket["intraday"]["day"], PREVIOUS)
+            self.assertEqual(ids(ticket["intraday"]), [2])
+            self.assertFalse(ticket["intraday"]["live"])
+            self.assertEqual(ticket["intraday"]["quote_ts"], 0)
+
+    def test_context_requires_own_symbol_and_disallows_future_and_bad_dates(self):
+        now = datetime.fromisoformat(TODAY + "T14:00").replace(tzinfo=clock.CN)
+        with patch.object(clock, "clock", return_value=now), patch.object(minute_archive, "load") as load:
+            for agent, code, day in (("first", OTHER, "2026-12-22"), ("first", OTHER, "20261218"),
+                                     ("second", OTHER, PREVIOUS), ("empty", CODE, TODAY),
+                                     ("absent", CODE, TODAY), ("first", "999999", TODAY)):
+                self.get("intraday", agent=agent, code=code, day=day, context=1, expected=(400, 404))
+            self.get("intraday", agent="first", code=OTHER, day=TODAY, context=0, expected=(404,))
+            load.assert_not_called()
 
     def test_invalid_queries_do_not_load_minute_data(self):
         with patch("arena.minute_archive.load") as load:
