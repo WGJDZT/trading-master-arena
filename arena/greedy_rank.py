@@ -11,6 +11,10 @@ from . import clock, sizing
 from .account import Account
 from .config import LOT, MARKET_STOCK, tradable
 
+# 仅调整主体模拟的连续评分。两个权重互补，来源个体本身的评分、预算与交易不变。
+STRENGTH_WEIGHT = .2
+TEMPERATURE_WEIGHT = 1 - STRENGTH_WEIGHT
+
 
 def temperature(frame: dict) -> tuple[float | None, int, int]:
     """与市场看板一致，按整帧整数基点划分涨跌，平盘也计入分母。"""
@@ -57,7 +61,7 @@ def rank_today(now: datetime, frame: dict, capital: int, temp: float | None,
         strategy = sizing.profile(source["strategy"], source["params"])
         if strategy == "etf_hft" or source.get("day", day) != day:
             continue
-        adjustment = .2 * (temp - 50) * _style(strategy)
+        adjustment = TEMPERATURE_WEIGHT * (temp - 50) * _style(strategy)
         for row in rows:
             code, last_m = row["code"], row["last_m"]
             if row.get("day", day) != day or not clock.session(last_m) or last_m > minute:
@@ -72,7 +76,7 @@ def rank_today(now: datetime, frame: dict, capital: int, temp: float | None,
             strength, rank = row["strength"], row["rank"]
             plan = sizing.plan(history, capital, capital, 0, code=code, strategy=strategy,
                                strength=strength, rank=rank)
-            score = round(50 + .8 * (strength - 50) + adjustment, 2)
+            score = round(50 + STRENGTH_WEIGHT * (strength - 50) + adjustment, 2)
             rate = plan["adjusted_bp"] + round((score - 50) * 20)
             item = dict(code=code, name=q.name, agent=source["name"], agent_id=source["id"],
                         strength=strength, score=score, rate_bp=max(100, min(9900, rate)),

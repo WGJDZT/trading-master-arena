@@ -11,7 +11,7 @@ const $ = selector => document.querySelector(selector);
 const html = read('../web/index.html');
 const block = html.match(/<section [^>]*id="panel-greedy"[\s\S]*?<\/section>/)[0];
 assert.match(block, /不计入竞赛[\s\S]*排除 ETF[\s\S]*T\+1[\s\S]*50 轮/);
-assert.match(block, /0\.8 ×（入选强度 − 50）.*0\.2 ×（市场温度 − 50）.*取 −1.*取 0\.5.*1%～99%，未经概率校准/s);
+assert.match(block, /0\.2 ×（入选强度 − 50）.*0\.8 ×（市场温度 − 50）.*取 −1.*取 0\.5.*1%～99%，未经概率校准/s);
 $('#fixture').innerHTML = block;
 const sandbox = vm.createContext({document,window,location,setInterval(){}});
 const app = read('../web/app.js');

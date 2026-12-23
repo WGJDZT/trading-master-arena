@@ -55,13 +55,26 @@ class GreedyRankTests(unittest.TestCase):
         self.assertEqual([x["code"] for x in hot], [self.a, self.c, self.b])
         self.assertEqual([x["code"] for x in cold], [self.b, self.c, self.a])
         self.assertEqual(hot[0], dict(code=self.a, name="样本" + self.a, agent="测试个体",
-                                      agent_id="dragon", strength=70, score=72., rate_bp=5440,
+                                      agent_id="dragon", strength=70, score=78., rate_bp=5560,
                                       wins=0, trades=0, rank=1, last=10100, reason="入选理由",
                                       last_m=580, adjusted_bp=5000, temperature=80.))
-        self.assertEqual(hot[1]["score"], 69.)
+        self.assertEqual(hot[1]["score"], 66.)
         self.assertEqual((boards, self.frame), before)
         self.assertEqual(self.rank(boards, None), [])
         self.assertEqual(self.rank(boards, 0.)[0]["code"], self.b)
+
+    def test_strength_and_temperature_independent_effects(self):
+        for kind, slope in (("dragon_board", .8), ("low_dig", -.8), ("trend_t", .4)):
+            for strength in (0, 50, 100):
+                boards = [self.board(kind, [self.row(self.a, strength)])]
+                neutral = self.rank(boards, 50)[0]
+                self.assertEqual(neutral["score"], 50 + .2 * (strength - 50))
+                for temp in (0, 100):
+                    row = self.rank(boards, temp)[0]
+                    self.assertEqual(row["score"] - neutral["score"], slope * (temp - 50))
+                    self.assertEqual(row["adjusted_bp"], neutral["adjusted_bp"])
+                    self.assertLessEqual(0, row["score"])
+                    self.assertLessEqual(row["score"], 100)
 
     def test_history_overrides_score_and_deduplicates_by_best_source(self):
         samples = [(self.a, False, "强"), (self.b, True, "强"), (self.c, True, "中")]
@@ -118,6 +131,6 @@ class GreedyRankTests(unittest.TestCase):
             boards = [self.board("full_board", [self.row(code, strength, rank)],
                                  [(code, won, None)] * 50)
                       for code, strength, rank in zip((self.a, self.b), scores, (2, 1))]
-            ranked = self.rank(boards)
+            ranked = self.rank(boards, temp)
             self.assertEqual([(x["code"], x["rate_bp"]) for x in ranked],
                              [(self.a, cap), (self.b, cap)])
