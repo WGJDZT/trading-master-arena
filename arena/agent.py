@@ -99,6 +99,8 @@ class Agent:
         self.last_heartbeat_bucket = -1
         self.last_curve_minute = -1
         self.last_frame_version = -1
+        self.selection_frame = -1   # 只读进度，供主体区分本轮选股开始与完成
+        self.first_sells = {}      # 本交易日每只股票的首次卖出信号，含有意图但未成交
         self.decision_runs = 0
         self.timing = {}
         self.last_decision = Decision("观望", "", "等待首帧行情", "初始化", "")
@@ -169,6 +171,7 @@ class Agent:
                 self._previous_watchlist = dict(day=target, available=False, top=[], count=0,
                                                 partial=False, since_m=None)
             self.watchlist = {}
+            self.first_sells = {}
             self._watchlist_partial = False
             self._watchlist_since_m = None
             self.watchlist_day = day
@@ -273,6 +276,11 @@ class Agent:
         if first is not None:
             items.append(first)
         event = dict(ts=int(now.timestamp()), version=version, items=tuple(items))
+        if not self.t0:
+            for row in items:
+                if row["side"] == "卖出":
+                    self.first_sells.setdefault(row["code"], (now.date().isoformat(),
+                                                             row["reason"] or "卖出"))
         if any(row["outcome"] == "成交" for row in items):
             self.watch_filled = event
         self.watch_event = event
@@ -467,6 +475,7 @@ class Agent:
             batch = self._watch_batch = []
             try:
                 decisions = self._decide_all(now, day, m, focus, bars, perf, frame, observations)
+                self.selection_frame = frame_version
                 self.last_decisions = decisions
                 decided = time.perf_counter()
                 before = self.account.seq

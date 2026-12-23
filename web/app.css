@@ -346,6 +346,9 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
   border-radius:4px;padding:0 4px}
 .nav-main:hover,.nav-main.on{color:#bff3ff;border-color:rgba(34,211,238,.45);
   background:rgba(34,211,238,.12)}
+#navGreedy[hidden]{display:none}
+#navGreedy{color:#cbbaff;border-color:rgba(167,139,250,.3);background:rgba(167,139,250,.085)}
+#navGreedy:hover{border-color:var(--violet)}
 .nav-div{width:1px;height:22px;background:var(--line2);flex:none}
 .nav-agents{display:flex;gap:6px;flex:none}
 .nav-chip{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;
@@ -361,6 +364,60 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
   color:#9fe8c9;background:rgba(34,197,139,.1);border:1px solid rgba(34,197,139,.28)}
 .readonly-badge i{font-style:normal}
 .view[hidden]{display:none}
+
+/* 主体的单股模拟账户 */
+#panel-greedy{scroll-margin-top:10rem;container-type:inline-size;font-size:.9375rem;
+  background:linear-gradient(110deg,rgba(167,139,250,.08),transparent 48%),var(--card);
+  border-color:rgba(167,139,250,.27);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.greedy-head,#greedyHeat,#greedyState,#greedyToggle{display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px}
+.greedy-head{color:var(--sub)}
+#greedyTitle{font-size:1.15rem;color:var(--ink);margin:0;border-left:3px solid var(--violet);padding-left:9px}
+#greedyHeat{margin-left:auto}
+#greedyHeat b,.greedy-position b:not([class]){color:var(--ink)}
+#greedyHeat i{width:5rem;height:6px;border-radius:4px;
+  background:linear-gradient(90deg,var(--up) var(--heat),var(--down) var(--heat))}
+#greedyHeat time,#panel-greedy small{color:var(--dim);font-size:.875rem}
+.greedy-metrics{margin:12px 0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));
+  gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.greedy-metrics>div{background:#10192b;padding:8px 12px}
+.greedy-metrics span{color:var(--sub);font-size:.875rem}
+.greedy-metrics b{display:block;font:600 1.15rem/1.45 var(--mono)}
+.greedy-metrics>div:first-child b{color:#cbbaff}
+.greedy-metrics>div:nth-child(2) b,#greedyRanked td:nth-child(2) b{color:var(--cyan)}
+#greedyToggle{list-style:none;cursor:pointer;color:var(--sub)}
+#greedyToggle::-webkit-details-marker{display:none}
+#greedyState{flex:1 1 16rem}
+#greedyState>b{padding:2px 9px;border-radius:6px;background:rgba(167,139,250,.13);color:#d0c1ff}
+.greedy-more{margin-left:auto;color:var(--cyan);font-weight:600}
+.greedy-more::after{content:"";display:inline-block;width:7px;height:7px;margin:0 4px 3px 10px;
+  border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg)}
+#greedyDetails[open] .greedy-more::after{transform:rotate(225deg);margin-bottom:0}
+#greedyDetails h3{margin:0;color:var(--ink);font-size:1.025rem}
+#greedyDetails>.greedy-head,#greedyDetails>h3{margin:16px 0 8px;border-top:1px solid var(--line);padding-top:14px}
+#greedyDetails p{color:var(--sub);margin:6px 0;line-height:1.7}
+.greedy-method summary{cursor:pointer;color:var(--cyan)}
+.greedy-position{padding:10px 14px;border-radius:10px;background:rgba(148,163,184,.07);line-height:1.8;color:var(--sub)}
+.greedy-position span,.greedy-position b[class]{display:inline-block}
+#greedyDetails .table-scroll{margin-top:10px;max-height:18rem}
+#greedyDetails .tape th,#greedyDetails .side{font-size:.875rem}
+#greedyDetails .tape :is(th,td):first-child:not([colspan]){position:sticky;left:0;background:#101a2c}
+#greedyDetails .tape th:first-child{z-index:2}
+#greedyDetails .tape td:last-child{white-space:normal;min-width:13rem}
+#greedyDetails .tape small{display:block}
+@container (max-width:62rem){
+  #greedyHeat{width:100%}
+  .greedy-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@container (max-width:32rem){
+  .greedy-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .greedy-metrics>div{padding:6px 7px}
+  .greedy-metrics b{font-size:1rem}
+  #greedyHeat{gap:4px 8px}
+  #greedyDetails .tape :is(td,th){padding:7px}
+  #greedyDetails .tape td:first-child:not([colspan]){white-space:normal;min-width:6.5rem;max-width:7rem}
+}
+@media(max-width:900px){#panel-greedy{scroll-margin-top:4rem}}
+@media(max-width:480px){#navMain,#navGreedy{padding-inline:8px}}
 .view{animation:fade .35s ease both}
 @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .universe-grid{margin-top:14px}

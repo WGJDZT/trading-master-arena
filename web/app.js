@@ -336,6 +336,8 @@
   function nav(o) {
     const A = o.agents || [];
     $('#navMain').classList.toggle('on', S.view === 'main');
+    const greedyLink = $('#navGreedy');
+    if (greedyLink) greedyLink.hidden = S.view !== 'main' || !S.data?.greedy;
     patch($('#navAgents'), A.map(a => {
       const idle = /休市|初始化|待核实|未初始化/.test(a.status || '');
       const err = a.error || /error/i.test(a.status || '');
@@ -433,6 +435,68 @@
         <div class="lab"><i style="background:${c}"></i>${esc(l)}</div>
         <div class="val ${l === '当日盈亏' ? cls(day) : ''}">${v}</div>
         <div class="ext" title="${esc(e)}">${esc(e)}</div></div>`).join(''));
+  }
+
+  // ---------- 贪心算法 · 独立模拟账户 ----------
+  // 复用总览快照。排名和预估由策略端给出，前端不重新排序，也不并入竞赛统计。
+  const greedyNum = (n, format = String) => Number.isFinite(n) ? format(n) : '—';
+  const greedyHeat = t => greedyNum(t, n => Number(n.toFixed(2)) + '%');
+  const greedyStock = s => `<b>${esc(s.name)}</b> <small>${esc(s.code)}</small>`;
+  function greedy(g) {
+    const panel = $('#panel-greedy');
+    if (!panel) return;
+    panel.hidden = !g;
+    if (!g) return;
+    const stamp = g.quote_ts ? '行情 ' + bj(g.quote_ts) : g.ts ? bj(g.ts) : esc(g.day);
+    const heat = Number.isFinite(g.temperature) ? `<i style="--heat:${g.temperature}%"></i>` : '';
+    patch($('#greedyHeat'), `<span>市场温度 <b>${greedyHeat(g.temperature)}</b></span>${heat}
+      <span>涨 ${greedyNum(g.advancers)} · 跌 ${greedyNum(g.decliners)}</span>
+      <time>${stamp}</time>`);
+    const metrics = [
+      ['初始本金', g.initial], ['总权益', g.equity], ['可用现金', g.cash], ['持仓市值', g.value],
+      ['当日盈亏', g.day_pnl, true], ['累计盈亏', g.pnl, true],
+    ];
+    patch($('#greedyMetrics'), metrics.map(([label, value, change]) =>
+      `<div data-k="${label}"><span>${label}（元）</span>
+        <b class="${change ? cls(value) : ''}">${greedyNum(value, change ? signed : yuan)}</b></div>`));
+    patch($('#greedyState'), `<b>${esc(g.status || '等待更新')}</b>
+      ${g.position ? `<span>持有 ${greedyStock(g.position)}</span>` : ''}
+      <span>${esc(g.reason)}</span>`);
+    if ($('#greedyDetails').open) greedyDetails(g);
+  }
+
+  function greedyDetails(g) {
+    const p = g.position;
+    const outcome = g.closed > 0 && Number.isFinite(g.wins)
+      ? `已平仓 ${g.closed} 轮 · ${g.wins} 胜 · 模拟成交胜率 ${(100 * g.wins / g.closed).toFixed(2)}%`
+      : '暂无完整平仓记录';
+    patchText($('#greedyResults'), outcome);
+    patch($('#greedyHolding'), p ? `<div class="greedy-position" data-k="${esc(p.code)}">
+      <div>${greedyStock(p)} · ${greedyNum(p.qty)} 股 · ${esc(p.agent)} 推荐
+        <span>建仓 ${esc(p.buy_day)} ${p.buy_ts ? hhmm(p.buy_ts) : ''}
+        ${p.holding_days > 0 ? ' · 持仓第 ' + esc(p.holding_days) + ' 个交易日' : ''}</span></div>
+      <div>成本价 ${greedyNum(p.cost, px)} · 现价 ${greedyNum(p.last, px)} · 市值 ${greedyNum(p.value, yuan)} 元
+        <b class="${cls(p.unrealized)}">浮动盈亏 ${greedyNum(p.unrealized, signed)} 元</b></div>
+      <div>买入时预估胜率 ${greedyNum(p.rate_bp, bp)} · 综合分 ${greedyNum(p.score)} · 入选强度 ${greedyNum(p.strength)} · 市场温度 ${greedyHeat(p.temperature)}</div>
+    </div>` : p === null ? '<p>当前空仓，等待下一次买入机会。</p>' : '<p>等待持仓同步</p>');
+
+    const ranked = g.ranked || [], trades = g.fills || [];
+    patchText($('#greedyCount'), `本轮可买 ${greedyNum(g.eligible)} 只 · 展示 ${ranked.length} 只` + (p ? ' · 持仓期间仅供观察' : ''));
+    patch($('#greedyRanked'), ranked.length ? ranked.map((r, i) => {
+      const sample = r.trades > 0 ? `${greedyNum(r.wins)} 胜 / ${greedyNum(r.trades)} 轮` : '无样本 · 仅估计';
+      const base = Number.isFinite(r.adjusted_bp) ? `<small>基准 ${bp(r.adjusted_bp)}</small>` : '';
+      const seen = Number.isFinite(r.last_m) ? `<small>${mm(r.last_m)} 入选</small>` : '';
+      return `<tr data-k="${esc(r.code)}">
+        <td>${i + 1} · ${greedyStock(r)}</td><td><b>${greedyNum(r.rate_bp, bp)}</b>${base}</td><td>${sample}</td>
+        <td>${greedyNum(r.score)}</td><td>${esc(r.agent)}${seen}</td><td>${greedyNum(r.strength)}</td>
+        <td>${r.rank > 0 ? greedyNum(r.rank) : '—'}</td><td>${greedyNum(r.last, px)}</td><td>${esc(r.reason)}</td></tr>`;
+    }) : '<tr><td class="empty" colspan="9">暂无入选股票</td></tr>');
+    patch($('#greedyFills'), trades.length ? trades.map(f =>
+      `<tr data-k="${esc(f.id)}"><td>${greedyStock(f)}</td>
+        <td><span class="side ${f.side === '买入' ? 'buy' : 'sell'}">${esc(f.side)}</span></td>
+        <td>${f.ts ? bj(f.ts) : esc(f.day)}</td><td>${greedyNum(f.price, px)}</td><td>${greedyNum(f.qty)}</td>
+        <td>${greedyNum(f.amount, yuan)}</td><td><b class="${cls(f.pnl)}">${greedyNum(f.pnl, signed)}</b></td>
+        <td>${esc(f.reason)}</td></tr>`) : '<tr><td class="empty" colspan="8">暂无成交</td></tr>');
   }
 
   // ---------- SVG ----------
@@ -1676,6 +1740,7 @@
     topbar(o); nav(o); kpis(o); market(o.market); agents(o.agents); legend(o.agents);
     equityChart(o.agents); rank(o.rankings[S.period] || []); rankStamp(); heart(o.heartbeat || []);
     fills(o.fills || []); notes(o.reviews || []); console_(o);
+    greedy(o.greedy);
     window.tradeStudy?.overlap(o.agents);
     // 覆盖面板只用这三组现成字段，无须再请求全市场排名和明细。
     universe({quotes: o.system.quotes, pool: o.system.universe, bars: o.system.databank});
@@ -1935,6 +2000,15 @@
     if (action) loadHistory(action.dataset.pager);
   });
   $('#navMain').addEventListener('click', () => go('#/'));
+  $('#navGreedy')?.addEventListener('click', () => {
+    if (S.view !== 'main' || !S.data?.greedy) return;
+    $('#greedyDetails').open = true;
+    $('#greedyToggle').focus({preventScroll: true});
+    $('#panel-greedy').scrollIntoView({block: 'start'});
+  });
+  $('#greedyDetails')?.addEventListener('toggle', () => {
+    if ($('#greedyDetails').open && S.data?.greedy) greedyDetails(S.data.greedy);
+  });
   $('#navAgents').addEventListener('click', e => {
     const b = e.target.closest('.nav-chip'); if (b) go('#/agent/' + encodeURIComponent(b.dataset.id));
   });

@@ -53,6 +53,7 @@
 <!-- 巡视导航：切换视图只改变浏览器路由，不触碰任何个体线程 -->
 <nav class="patrol" aria-label="巡视导航">
   <button class="nav-main" id="navMain"><i>◉</i>主体总览<small>0</small></button>
+  <button class="nav-main" id="navGreedy" type="button" aria-controls="greedyDetails" hidden>贪心算法</button>
   <span class="nav-div"></span>
   <div class="nav-agents" id="navAgents"></div>
   <span class="readonly-badge" title="上位机只有只读接口，巡查不会改变个体运行"><i>◈</i>只读巡查</span>
@@ -82,6 +83,39 @@
       <section class="panel span4" id="panel-market">
         <div class="phead"><div><h2>市场温度 <em>MARKET PULSE</em></h2><p class="sub" id="marketSub">共享行情快照</p></div></div>
         <div id="market"></div>
+      </section>
+
+      <section class="panel span12" id="panel-greedy" aria-labelledby="greedyTitle" hidden>
+        <div class="greedy-head">
+          <h2 id="greedyTitle">贪心算法</h2>
+          <span>单股全仓 · 独立模拟 · 不计入竞赛</span>
+          <div id="greedyHeat"></div>
+        </div>
+        <div id="greedyMetrics" class="greedy-metrics"></div>
+        <details id="greedyDetails">
+          <summary id="greedyToggle"><span id="greedyState"></span><span class="greedy-more">持仓、选股与成交</span></summary>
+          <div class="greedy-head"><h3>当前持仓</h3><span id="greedyResults"></span></div>
+          <div id="greedyHolding"></div>
+          <p>只买股票，排除 ETF，遵守 T+1。跟随推荐个体对同一只股票的首次卖出信号，即使只减仓也全部卖出。推荐个体未持有时，用其建仓时的策略参数和模拟仓成本独立判断卖点。</p>
+          <div class="greedy-head"><h3>当日选股排名</h3><span id="greedyCount"></span></div>
+          <details class="greedy-method">
+            <summary>按预估胜率排序 · 样本越少，估计越不稳定 · 查看算法</summary>
+            <p>空仓时盘中滚动比较，取每个个体对每只股票当日最近一次的入选强度。市场温度为上涨家数占全部有效股票的百分比，平盘计入分母。预估胜率相同时，依次看综合分和推荐顺位。每只股票只保留排名最高的一项。</p>
+            <p><b>综合分 = 50 + 0.8 ×（入选强度 − 50）+ 0.2 ×（市场温度 − 50）× 风格系数</b>。龙头打板、全仓打板、突破追涨、竞价高开、尾盘隔夜取 1，低位挖掘和跌停反核取 −1，其他取 0.5。</p>
+            <p>以推荐个体最近 50 轮完整平仓的扣费后胜率为基础，结合同强度档和同股表现平滑调整，得到胜率基准。无样本时从 50% 起算。综合分相对 50 分每增减 1 分，预估胜率相应增减 0.2 个百分点。上述权重为模拟假设，预估范围为 1%～99%，未经概率校准。</p>
+          </details>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="选股排名与参考样本">
+            <table class="tape"><thead><tr>
+              <th>排名 · 股票</th><th>预估胜率</th><th>参考样本</th><th>当日综合分</th><th>推荐个体</th><th>入选强度</th><th>推荐顺位</th><th>参考价</th><th>入选依据</th>
+            </tr></thead><tbody id="greedyRanked"></tbody></table>
+          </div>
+          <h3>最新成交</h3>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="贪心算法最新成交">
+            <table class="tape"><thead><tr>
+              <th>股票</th><th>方向</th><th>成交时间</th><th>价格</th><th>股数</th><th>金额</th><th>已实现盈亏</th><th>成交依据</th>
+            </tr></thead><tbody id="greedyFills"></tbody></table>
+          </div>
+        </details>
       </section>
 
       <section class="panel span12" id="panel-agents">

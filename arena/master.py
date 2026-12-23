@@ -17,7 +17,7 @@ from .config import (BARS_COVERAGE, FOCUS_TOP, HEARTBEAT_SECONDS, INITIAL_CENTS,
                      LIMIT_BP, MAX_POSITIONS, STOCK_POOL, TICK_SECONDS, URL)
 from .strategies import describe, param_label
 
-VERSION = "1.26"
+VERSION = "1.27"
 REFRESH_MS = 4.0               # 上位机巡检间隔（秒），与 web/app.js 保持一致
 
 # 排名行只需要这些字段。v1.2 把 4 份「完整个体快照」塞进 rankings，
@@ -53,6 +53,7 @@ class Master:
     def __init__(self, agents: list[Agent], quote_cache, started: float | None = None):
         self.agents = agents
         self.quote_cache = quote_cache
+        self.greedy = None  # 独立模拟线程整份替换，不放入 agents、排名和复盘
         self.started = started or time.time()
         self.created_at = time.monotonic()
         self.last_watch_at = 0.0
@@ -116,7 +117,8 @@ class Master:
             is_day, source = clock.cached_calendar_day(now.date())
             updates += (clock.phase(now, is_day), is_day, source, self.readiness(now, is_day),
                         self.quote_cache.fails, dict(self.diag["watchdog"]),
-                        self.diag.get("ledger_check"), self.diag.get("ledger_backup"))
+                        self.diag.get("ledger_check"), self.diag.get("ledger_backup"),
+                        id(self.greedy))
         elif tab in ("selection", "overview"):
             # 同一只再次入选也会改变排序、理由和入选价，数量不一定变化。
             updates += (agents[0].watchlist_revision,)
@@ -648,6 +650,7 @@ class Master:
             phase=system["phase"],
             system=system,
             market=self.market_state(),
+            greedy=self.greedy,
             agents=rows, profiles=profiles,
             rankings={p: self.ranking(p, rows=rows) for p in ("day","month","win","total","score")},
             heartbeat=self.heartbeat_stream(snapshots=rows),

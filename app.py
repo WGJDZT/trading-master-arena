@@ -72,6 +72,17 @@ def check_all() -> None:
             except ValueError as exc:
                 ok = False
                 print(f"{spec.id:10s} 失败：{exc}")
+    path = DATA / "greedy.sqlite3"
+    if path.is_file():
+        from arena.greedy_book import restore
+        with closing(store.connect(path, True)) as db:
+            db.execute("BEGIN")
+            try:
+                restore(db, initialize=False)
+                print("greedy     OK  独立模拟账本复算通过")
+            except ValueError as exc:
+                ok = False
+                print(f"greedy     失败 {exc}")
     if not ok:
         raise SystemExit(1)
 
@@ -213,6 +224,9 @@ def run(args) -> None:
     def extra_codes() -> list[str]:
         """日线必含：ETF 池 + 所有个体持仓 + 策略限定 universe。"""
         out = set(universe.ETF_POOL)
+        holding = (master.greedy or {}).get("position")
+        if holding:
+            out.add(holding["code"])
         for a in master.agents:
             uni = a.strategy.params.get("universe")
             if isinstance(uni, (list, tuple, set)):
@@ -262,6 +276,10 @@ def run(args) -> None:
                                           {s.id: s for s in specs}),
                                     name="watchdog", daemon=True)
         watchdog.start()
+        from arena import greedy
+        simulation = threading.Thread(target=greedy.keeper, args=(shutdown, master),
+                                      name="greedy", daemon=True)
+        simulation.start()
         # 在服务自身的只读线程预热首屏，不阻挡个体启动和行情拉取。
         server.dashboard.warm = True
         from arena import ledger_backup
@@ -290,6 +308,7 @@ def run(args) -> None:
             shutdown.set()
             # 先停止新建个体，再等所有写账本的线程收尾。未完成时保留单实例锁。
             watchdog.join(timeout=10)
+            simulation.join()
             archive.join(timeout=5)
             backups.join(timeout=5)
             waiting = {sid: t for sid, (_, t) in list(workers.items()) if t.is_alive()}
