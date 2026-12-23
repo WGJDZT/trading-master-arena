@@ -116,6 +116,22 @@ class DashboardCacheTests(unittest.TestCase):
         for tab in ("overview", "selection"):
             self.assertEqual(self.page("low", tab)["candidates"]["top"], [])
 
+    def test_previous_only_in_selection_without_current_budget_or_price(self):
+        a = self.agent
+        a._watchlist_roll("2026-12-18")
+        a._watchlist_add(Decision("买入", self.q.code, "昨日信号", strength=65),
+                         replace(self.q, last=8800), 600)
+        original = a.watchlist_snapshot()
+        a._watchlist_roll("2026-12-21")
+        self.assertNotIn("previous", self.page("low")["candidates"])
+        page = self.page("low", "selection")
+        self.assertEqual(page["watchlist"]["top"], [])
+        self.assertEqual(page["candidates"]["previous"], dict(original, available=True))
+        a._watchlist_add(Decision("买入", self.q.code, "今日信号", strength=86), self.q, 635)
+        board = self.page("low", "selection")["candidates"]
+        self.assertEqual(board["top"][0]["last"], self.q.last)
+        self.assertEqual(board["previous"], dict(original, available=True))
+
     def test_candidate_detail_keeps_entries_beyond_legacy_shortlist(self):
         self.agent._watchlist_roll(self.now.date().isoformat())
         for n in range(26):

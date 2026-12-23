@@ -27,7 +27,8 @@ def remember_closure(day: date) -> None:
         path.touch(exist_ok=False)
 
 
-def _workday(day: date) -> bool:
+def is_workday(day: date) -> bool:
+    """只查内存日历和本地休市记录，供回放、候选和持仓页面共用。"""
     if day.weekday() >= 5:
         return False
     cached, _ = clock.cached_calendar_day(day)
@@ -41,12 +42,12 @@ def _workday(day: date) -> bool:
     return True
 
 
-def workdays(today: date) -> list[date]:
+def workdays(today: date, count: int = KEEP) -> list[date]:
     """按北京时间日期倒序，跳过周末、已知的交易所休市日。"""
     out = []
     day = today
-    while len(out) < KEEP:
-        if _workday(day):
+    while len(out) < count:
+        if is_workday(day):
             out.append(day)
         day -= timedelta(days=1)
     return out
@@ -75,14 +76,14 @@ def _read_series(spec: config.AgentSpec, day: str, end: int) -> dict | None:
         # 早期版本在盘中重启时会重置 days.base。只按昨日收盘权益计算日初。
         base = next((v for stamp, v in db.execute(
             "SELECT day, equity FROM days WHERE day < ? AND equity IS NOT NULL ORDER BY day DESC",
-            (day,)) if _workday(date.fromisoformat(stamp))), config.INITIAL_CENTS)
+            (day,)) if is_workday(date.fromisoformat(stamp))), config.INITIAL_CENTS)
     return dict(id=spec.id, name=spec.name, color=spec.color, base=base, points=points)
 
 
 def load_day(day: date) -> dict | None:
     """北京时间 09:00–15:00，保留盘前与午休。points.get(m) 为 None 代表无采样。"""
     now = clock.clock()
-    if day > now.date() or not _workday(day):
+    if day > now.date() or not is_workday(day):
         return None
     end = min(CLOSE, clock.minute(now)) if day == now.date() else CLOSE
     if end <= START:

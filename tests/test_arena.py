@@ -747,6 +747,77 @@ class TestWatchlistCache(unittest.TestCase):
         self.assertEqual(b.watchlist_snapshot(), dict(day="2026-12-19", top=[], count=0,
                                                       partial=False, since_m=None))
 
+    def test_previous_survives_weekend_and_restart_separate_from_current(self):
+        from arena.agent import write_watchlist_cache
+        a = self.agent()
+        for n in range(1, 26):
+            self.add(a, n, 660, 50+n)
+        write_watchlist_cache(self.db, a.spec, self.day, a.watchlist.values(),
+                              partial=True, since_m=630)
+        # 旧版单日缓存也能在次日盘前读取，周末重启不能冲掉周五。
+        for offset in (1, 2, 3):
+            b = self.agent()
+            b._restore_watchlist(self.now.replace(hour=8) + timedelta(days=offset))
+            previous = b.previous_watchlist_snapshot()
+            self.assertEqual((previous["day"], previous["count"], len(previous["top"])),
+                             (self.day, 25, 25))
+            self.assertTrue(previous["available"] and previous["partial"])
+            self.assertEqual(previous["since_m"], 630)
+            self.assertEqual(previous["top"][0], a.watchlist["000025"])
+            self.assertEqual(b.watchlist, {})
+            b._save_watchlist()
+        self.add(b, 25, 600, 99)
+        b._save_watchlist()
+        c = self.agent()
+        c._restore_watchlist(self.now + timedelta(days=3))
+        self.assertEqual(c.watchlist["000025"]["strength"], 99)
+        previous["top"][0]["strength"] = 0
+        self.assertEqual(c.previous_watchlist_snapshot(1)["top"][0]["strength"], 75)
+        view = c.previous_watchlist_snapshot()
+        view["top"][0]["strength"] = 0
+        self.assertEqual(c.previous_watchlist_snapshot()["top"][0]["strength"], 75)
+        c._watchlist_roll("2026-12-22")
+        self.assertEqual(c.previous_watchlist_snapshot()["top"][0]["strength"], 99)
+        c._watchlist_roll("2026-12-23")
+        self.assertEqual(c.previous_watchlist_snapshot(), dict(day="2026-12-22", available=True,
+                         count=0, top=[], partial=False, since_m=None))
+        self.assertFalse(self.db.exists())
+
+    def test_holiday_gap_and_unrelated_or_invalid_history(self):
+        import json
+        from unittest.mock import patch
+        from arena import config, replays
+        a = self.agent()
+        with patch.object(config, "DATA", self.db.parent):
+            a._watchlist_roll("2026-09-30")
+            self.add(a, 1, 660)
+            a._watchlist_roll("2026-10-08")
+            self.assertEqual(a.previous_watchlist_snapshot()["day"], "2026-09-30")
+            self.assertEqual(a.previous_watchlist_snapshot()["count"], 1)
+            a._watchlist_roll(self.day)
+            self.assertFalse(a.previous_watchlist_snapshot()["available"])
+            self.add(a, 2, 650)
+            replays.remember_closure(self.now.date() + timedelta(days=3))
+            a._watchlist_roll("2026-12-22")
+            self.assertEqual(a.previous_watchlist_snapshot()["day"], self.day)
+            self.add(a, 3, 600)
+            a._save_watchlist()
+            data = json.loads(self.cache.read_text(encoding="utf-8"))
+            data["previous"]["key"]["engine"] = "other"
+            self.cache.write_text(json.dumps(data), encoding="utf-8")
+            b = self.agent()
+            b._restore_watchlist(self.now + timedelta(days=4))
+            self.assertFalse(b.previous_watchlist_snapshot()["available"])
+            self.assertEqual(b.watchlist, a.watchlist)
+            data["previous"]["key"]["engine"] = "volatility"
+            data["previous"]["rows"][0]["strength"] = -1
+            self.cache.write_text(json.dumps(data), encoding="utf-8")
+            c = self.agent()
+            with self.assertLogs("agent.test", level="WARNING"):
+                c._restore_watchlist(self.now + timedelta(days=4))
+            self.assertFalse(c.previous_watchlist_snapshot()["available"])
+            self.assertEqual(c.watchlist, a.watchlist)
+
     def test_partial_import_excludes_derived_fields_and_mismatched_sources(self):
         import json
         from arena.agent import write_watchlist_cache

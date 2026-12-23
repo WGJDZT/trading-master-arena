@@ -3,6 +3,7 @@ import tempfile
 import threading
 import unittest
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -66,6 +67,28 @@ class TestPositionTotals(unittest.TestCase):
                 detail = self.master.agent_detail("low", tab)
                 self.assertEqual(detail["position_value"], 347600)
                 self.assertEqual(detail["equity"] - detail["cash"], 347600)
+
+    def test_holding_days_on_both_profiles_without_market_requests(self):
+        self.save(Position("600000", "甲", 100, 10000, 1, "2026-12-18", 10000),
+                  Position("600016", "乙", 100, 10000, 1, "2026-12-21", 10000))
+        with patch.object(clock, "calendar_day", side_effect=AssertionError("禁止联网")):
+            for day, expected in ((18, [1, None]), (19, [1, None]), (20, [1, None]),
+                                  (21, [2, 1]), (22, [3, 2])):
+                now = datetime(2026, 12, day, 10, tzinfo=clock.CN)
+                with self.subTest(day=day), patch.object(clock, "clock", return_value=now):
+                    detail = self.master.agent_detail("low")
+                    quick = self.master.overview()["profiles"]["low"]
+                    for profile in (detail, quick):
+                        self.assertEqual([p["holding_days"] for p in profile["positions_detail"]],
+                                         expected)
+
+    def test_holding_days_skip_market_holidays_and_unknown_dates(self):
+        from arena.insights import _holding_days
+        now = datetime(2026, 10, 8, tzinfo=clock.CN).date()
+        self.assertEqual(_holding_days("2026-09-30", now, True), 2)
+        self.assertEqual(_holding_days("2026-09-30", now, False), 1)
+        for stamp in (None, "", "unknown", "2026-10-09"):
+            self.assertIsNone(_holding_days(stamp, now, True))
 
     def test_empty_portfolio(self):
         self.save()

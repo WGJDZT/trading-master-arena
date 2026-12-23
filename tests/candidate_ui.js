@@ -166,6 +166,44 @@ function retry(){
     $('Close').onclick();
     assert(calls.at(-1).opts.signal.aborted);
   }
+  const previous={day:'2026-11-24',count:2,available:true,partial:true,since_m:615,
+    top:[{code:b,name:'历史乙',strength:91,rank:2,first_m:622,last_m:810,hits:3,last:12450,
+      chg_bp:150,reason:'样例 <入选依据>',held:true,budget:100000},
+      {code:a,name:'历史甲',strength:65,rank:1}]};
+  const archive={...d,sizing:{cap_bp:2000},candidates:{...d.candidates,previous}};
+  const preopen={...d,candidates:{...archive.candidates,count:0,top:[]}};
+  const switchDay=day=>click({dataset:{candidateDay:day},closest(s){return s==='[data-candidate-day]'?this:null;}});
+  const originalRequests=calls.length;
+  S.detail=preopen;
+  assert.match(tabSelection(preopen),/上一交易日记录不完整[\s\S]*历史乙/);
+  assert.doesNotMatch(tabOverview(preopen),/历史乙|data-candidate-day/);
+  switchDay(d.candidates.day);
+  assert.match(tabSelection(preopen),/本策略当日暂无入选标的/);
+  S.detail=archive;
+  assert.match(tabSelection(archive),/新仓预算[\s\S]*示例公司/);
+  switchDay(previous.day);
+  const past=tabSelection({...archive});
+  for(const hint of ['上一交易日','2026-11-24','上一交易日记录不完整','10:15','历史乙',
+    '91 分','第 2 顺位','13:30','3 次 · 首次 10:22','12.450','+1.50%','样例 &lt;入选依据&gt;','公共榜示例'])
+    assert(past.includes(hint),hint);
+  assert.match(past,/data-candidate="513260" data-group="previous"/);
+  assert.doesNotMatch(past,/新仓预算|调整胜率|已持仓|单票上限|示例公司/);
+  assert.doesNotMatch(tabSelection({...archive,id:'another'}),/历史乙/);
+  assert.doesNotMatch(tabSelection({...archive,candidates:{...archive.candidates,day:'2026-11-26'}}),/历史乙/);
+  const noRows=flags=>tabSelection({...archive,candidates:{...archive.candidates,
+    previous:{...previous,count:0,top:[],partial:false,...flags}}});
+  assert.match(noRows({}),/本策略上一交易日没有入选标的/);
+  assert.match(noRows({available:false}),/上一交易日未留存候选明细/);
+  assert.match(noRows({partial:true}),/上一交易日记录不完整[\s\S]*暂无可核实/);
+  assert.equal(calls.length,originalRequests,'切换候选日期应直接复用已加载的记录');
+  click(button(b,'previous'));
+  assert.equal($('Index').textContent,'1 / 2');
+  $('Next').onclick();
+  assert.match(calls.at(-1).url,/code=600467/);
+  $('Close').onclick();
+  switchDay(d.candidates.day);
+  assert.match(tabSelection(archive),/新仓预算[\s\S]*示例公司/);
+  assert.doesNotMatch(tabSelection(archive),/历史乙/);
   S.detail=d;
   const before=calls.length;
   window.tradePoints.active=()=>true;
@@ -173,5 +211,5 @@ function retry(){
   assert(calls.every(call=>call.url.startsWith('/api/candidate-bars?')));
   delete window.candidateChart;
   assert.doesNotMatch(tabSelection(d),/data-candidate=/);
-  console.log('PASS · 策略入选、空名单、记录缺失、公共榜隔离、日 K 范围、ETF、键鼠、异步切换、后台暂停与成交图隔离');
+  console.log('PASS · 当日和上一交易日候选切换、跨日隔离、空名单、记录缺失、公共榜隔离、日 K 范围、ETF、键鼠、后台暂停与成交图隔离');
 })().catch(e=>{console.error(e);process.exitCode=1;});

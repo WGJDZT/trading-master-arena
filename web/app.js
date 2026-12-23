@@ -15,7 +15,7 @@
   const S = {
     data: null, status: null, detail: null,
     period: 'day', hidden: new Set(), seen: new Set(), seenHb: null,
-    tab: 'overview', view: 'main', agent: '',
+    tab: 'overview', view: 'main', agent: '', candidateDay: null,
     lastOk: 0, polls: 0, pollRequest: null, detailRequest: null,
     etag: '', detailEtag: '', etagAgent: '', statusEtag: '', statusRetryAt: 0,
     failStreak: 0, detailFailStreak: 0, nextAt: 0, nextDetailAt: 0,
@@ -363,6 +363,7 @@
     S.agent = S.view === 'agent' ? decodeURIComponent(parts[1]) : '';
     const tabs = ['overview', 'rules', 'selection', 'records', 'quality'];
     S.tab = tabs.includes(parts[2]) ? parts[2] : 'overview';
+    if (prevAgent !== S.agent) S.candidateDay = null;
     [...$('#agentTabs').children].forEach(b => b.classList.toggle('on', b.dataset.t === S.tab));
     nav(navData());
     if (was !== S.view) {
@@ -969,9 +970,12 @@
       <div><small>浮动盈亏合计</small><b class="${cls(totals.unrealized)}">${signed(totals.unrealized)} 元</b></div>
     </div>`;
     if (!ps.length) return summary + empty('当前空仓');
-    return summary + (estimated ? `<p class="pos-estimate" data-k="estimate">${estimated} 只缺少行情，按卡片所示价格估值。</p>` : '')
+    return summary + '<p class="pos-age-note" data-k="age-note">持仓天数按交易日计算，建仓日计第 1 个交易日，休市日不增加。</p>'
+      + (estimated ? `<p class="pos-estimate" data-k="estimate">${estimated} 只缺少行情，按卡片所示价格估值。</p>` : '')
       + `<div class="pos-grid" data-k="pos-grid">${ps.map(p => {
         const source = {last: '按最近有效价估值', cost: '按成本价估值'}[p.price_source];
+        const duration = Number.isSafeInteger(p.holding_days) && p.holding_days > 0
+          ? `<b class="pos-age">持仓第 ${p.holding_days} 个交易日</b>` : '<span>持仓天数暂缺</span>';
         const availability = !p.sellable ? 'T+1 锁定'
           : p.sellable_qty > 0 && p.sellable_qty < p.qty ? '可卖 ' + Number(p.sellable_qty).toLocaleString('zh-CN') + ' 股'
           : d.strategy_key === 'full_board' ? '可整仓卖出' : '可卖';
@@ -990,7 +994,9 @@
           <div><small>浮动盈亏</small><b class="${cls(p.unrealized)}">${signed(p.unrealized)} 元</b></div>
         </div>
         ${window.tradeStudy?.plan(p) || ''}
-        <div class="pos-foot" data-k="f1"><span>建仓 ${esc(p.buy_day)} ${hhmm(p.buy_ts)}</span><span>峰值 ${px(p.peak)}</span>
+        <div class="pos-entry" data-k="entry"><span>建仓 ${esc(p.buy_day || '—')}${p.buy_ts > 0 ? ' ' + hhmm(p.buy_ts) : ''}</span>
+          ${duration}</div>
+        <div class="pos-foot" data-k="f1"><span>峰值 ${px(p.peak)}</span>
           <span>${p.t0 ? 'T+0 当日可卖' : 'T+1 次日可卖'}</span>
           ${pointLink(p, d.id, d.name, '今日分时 · B/S 买卖点', true)}</div>
       </div>`; }).join('')}</div>`;
@@ -1422,12 +1428,13 @@
   // 表格和日 K 上一只 / 下一只共用同一组、同一顺序的标的。
   function candidateRows(c, group) {
     if (group === 'market') return c.market_top || [];
-    if (S.preview || c.count == null) return [];
+    if (group === 'previous') c = c.previous;
+    if (S.preview || c?.count == null || c.available === false) return [];
     return (c.top || []).slice(0, group === 'brief' ? 12 : 100);
   }
 
-  function watchRow(d, w, brief = false) {
-    const sized = !brief && d.sizing;
+  function watchRow(d, w, group = 'top') {
+    const brief = group === 'brief', sized = group === 'top' && d.sizing;
     const single = d.strategy_key === 'full_board';
     const blocked = w.held ? '已持仓' : w.rank === 0 ? '无卖一'
       : single && (sized?.room === 0 || w.rank !== 1) ? '仅备案'
@@ -1440,11 +1447,11 @@
       `<b>¥ ${yuan(w.budget)}</b><small>占权益 ${shareOf(w.budget, d.equity)}</small>`);
     const price = w.last ? px(w.last) : '—';
     return `<tr data-k="${esc(w.code)}" title="${esc(reason)}">
-      <td class="watch-stock"><b>${esc(w.name || w.code)}</b><small>${candidateCode(w, brief ? 'brief' : 'top')}</small></td>
+      <td class="watch-stock"><b>${esc(w.name || w.code)}</b><small>${candidateCode(w, group)}</small></td>
       <td>${w.strength == null ? '—' : `${esc(w.strength)} 分 · ${band}`}
         <small>${w.rank ? '第 ' + esc(w.rank) + ' 顺位' : w.rank === 0 ? '无卖一' : '—'}</small></td>
       <td class="mono">${w.last_m != null ? mm(w.last_m) : '—'}
-        <small>${esc(w.hits ?? '—')} 次${!brief && w.first_m != null ? ' · 首次 ' + mm(w.first_m) : ''}${!sized && w.held ? ' · 已持仓' : ''}</small></td>
+        <small>${esc(w.hits ?? '—')} 次${!brief && w.first_m != null ? ' · 首次 ' + mm(w.first_m) : ''}${group !== 'previous' && !sized && w.held ? ' · 已持仓' : ''}</small></td>
       <td class="mono">${price}<small class="${cls(w.chg_bp)}">${w.chg_bp != null ? (w.chg_bp >= 0 ? '+' : '') + bp(w.chg_bp) : '—'}</small></td>
       ${brief ? '' : `<td class="reason">${esc(reason || '—')}</td>`}
       ${sized ? `<td class="mono watch-budget">${budget}</td>
@@ -1455,38 +1462,60 @@
     </tr>`;
   }
 
+  function candidateDates(today, previous, historical) {
+    const choice = (day, label, active) => {
+      const count = !day || day.available === false ? '未留档' :
+        day.partial && !day.count ? '记录不全' : (day.partial ? '可核实 ' : '') + day.count + ' 只';
+      return `<button type="button" data-k="${label}" data-candidate-day="${esc(day?.day)}"
+        aria-pressed="${active}" ${day ? '' : 'disabled'}>${label}
+        <span>${day ? esc(day.day) + ' · ' : ''}${esc(count)}</span></button>`;
+    };
+    return `<div class="candidate-dates" data-k="dates" role="group" aria-label="候选日期">
+      ${choice(today, '当日', !historical)}${choice(previous, '上一交易日', historical)}</div>`;
+  }
+
   function candidatePanel(d, brief) {
-    const c = d.candidates || {};
-    const rows = candidateRows(c, brief ? 'brief' : 'top');
+    const today = d.candidates || {}, selected = S.candidateDay;
+    const previous = today.previous?.day < today.day ? today.previous : null;
+    const loading = S.preview || today.count == null;
+    const historical = !brief && !loading && !!previous &&
+      (selected && selected.id === d.id && selected.today === today.day
+        ? selected.day === previous.day : !today.count && previous.available);
+    const group = brief ? 'brief' : historical ? 'previous' : 'top';
+    const c = historical ? previous : today;
+    const rows = candidateRows(today, group);
     const title = brief ? '候选速览' : '候选明细';
-    const loading = S.preview || c.count == null;
+    const dates = brief || loading ? '' : candidateDates(today, previous, historical);
+    const period = historical ? '上一交易日' : '当日';
+    const unavailable = historical && !c.available;
     const sub = loading ? '本策略当日入选' : [
-      esc(c.day), c.partial && !rows.length ? '本策略当日入选' : `本策略${c.partial ? '可核实' : ''}入选 ${esc(c.count)} 只`,
+      c.day, unavailable ? '未留档' : c.partial && !rows.length ? '本策略' + period + '入选' : `本策略${c.partial ? '可核实' : ''}入选 ${c.count} 只`,
       rows.length && c.count > rows.length ? `展示前 ${rows.length} 只` : '',
       rows.length ? '按最近入选时的强度排序' : '',
       rows.length && window.candidateChart ? '点击任一行看日 K' : '',
     ].filter(Boolean).join(' · ');
-    const gap = !loading && c.partial ? `<div class="candidate-gap" data-k="gap">当日记录不完整${c.since_m != null
+    const gap = !loading && !unavailable && c.partial ? `<div class="candidate-gap" data-k="gap">${period}记录不完整${c.since_m != null
       ? '，仅展示 ' + mm(c.since_m) + ' 起可核实的记录' : '，仅保留部分时段的记录'}</div>` : '';
-    const note = brief || !rows.length ? '' : d.strategy_key === 'full_board' ? `<div class="sizing-note" data-k="hero">
+    const note = brief || historical || !rows.length ? '' : d.strategy_key === 'full_board' ? `<div class="sizing-note" data-k="hero">
       <b>单票全仓</b>　空仓时只买当轮第一顺位，预算为全部可用现金，含费按整手买入。持仓期间其他候选仅备案。
       顺位来自入选当轮。强度和胜率仅供复盘，历史候选的预算不能相加。</div>`
       : d.sizing?.cap_bp != null ? `<div class="sizing-note" data-k="hero">
       <b>单票上限 ${bpv(d.sizing.cap_bp)}</b>　顺位取自入选当轮有卖一的候选。同档只统计其他标的。
       目标仓位条以单票上限为满格。预算逐只按扣除预留后的可用资金估算，不能相加。实际成交按整手取整并计入费用。</div>` : '';
-    const empty = loading ? '正在读取本策略的入选记录…' : c.partial
+    const empty = loading ? '正在读取本策略的入选记录…' : unavailable
+      ? '上一交易日未留存候选明细，无法确认入选情况' : c.partial
       ? `暂无可核实的入选记录，成交可在<a href="#/agent/${encodeURIComponent(d.id || S.agent)}/records">交易与复盘</a>中核对`
-      : '本策略当日暂无入选标的';
+      : historical ? '本策略上一交易日没有入选标的' : '本策略当日暂无入选标的';
     const body = rows.length ? `<div class="table-scroll" tabindex="0" aria-label="${title}" data-k="scroll" style="max-height:460px">
       <table class="cand-table watch-table" data-k="watch-table"><thead><tr>
         <th>标的</th><th>信号强度</th><th>最近入选</th><th>入选价 / 涨跌</th>${brief ? '' : '<th>入选依据</th>'}
-        ${!brief && d.sizing ? '<th>新仓预算</th><th>目标仓位</th><th>调整胜率</th><th>平仓记录</th>' : ''}
-      </tr></thead><tbody data-k="rows">${rows.map(w => watchRow(d, w, brief)).join('')}</tbody></table></div>`
+        ${group === 'top' && d.sizing ? '<th>新仓预算</th><th>目标仓位</th><th>调整胜率</th><th>平仓记录</th>' : ''}
+      </tr></thead><tbody data-k="rows">${rows.map(w => watchRow(d, w, group)).join('')}</tbody></table></div>`
       : `<div class="empty" data-k="empty">${empty}</div>`;
     const coverage = brief && !loading && c.scan_universe != null ? `<div class="candidate-coverage" data-k="cov">
       可扫 ${esc(c.scan_universe)} 只 · 本帧可见 ${esc(c.frame)} 只 · 扫描范围 ${esc(c.focus)} 只 · 日线覆盖 ${esc(c.bars_covered)} 只
       <a href="#/agent/${encodeURIComponent(d.id || S.agent)}/selection">查看选股视野</a></div>` : '';
-    return panel(title, brief ? 'SELECTION SNAPSHOT' : 'CANDIDATE BOARD', sub, gap + note + body + coverage, brief ? 'd5' : 'd12');
+    return panel(title, brief ? 'SELECTION SNAPSHOT' : 'CANDIDATE BOARD', sub, dates + gap + note + body + coverage, brief ? 'd5' : 'd12');
   }
 
   function tabSelection(d) {
@@ -1885,6 +1914,15 @@
 
   // ---------- 交互 ----------
   $('#agentContent').addEventListener('click', e => {
+    const dateButton = e.target.closest('[data-candidate-day]');
+    if (dateButton && S.tab === 'selection' && S.detail?.id === S.agent) {
+      const day = dateButton.dataset.candidateDay, c = S.detail.candidates;
+      if (day && (day === c.day || day === c.previous?.day)) {
+        S.candidateDay = {id:S.agent, today:c.day, day};
+        renderDetail();
+      }
+      return;
+    }
     const link = e.target.closest('[data-candidate]') ||
       e.target.closest('.cand-table tbody tr')?.querySelector('[data-candidate]');
     if (link && window.candidateChart && S.view === 'agent' && S.detail?.id === S.agent) {

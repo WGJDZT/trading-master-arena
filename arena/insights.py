@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from functools import lru_cache
 from statistics import mean
 
-from . import reporting
+from . import replays, reporting
 from .config import INITIAL_CENTS, ROOT
 
 
@@ -30,13 +30,31 @@ def equity_month(db, month: str) -> list[dict]:
     return bars
 
 
+@lru_cache(maxsize=256)
+def _holding_days(buy_day, today, trading_today):
+    """本轮建仓计第 1 日。按建仓日复用结果，今日休市核验变化后自动重算。"""
+    try:
+        start = date.fromisoformat(buy_day)
+    except (TypeError, ValueError):
+        return None
+    if start > today or start.isoformat() != buy_day:
+        return None
+    if start == today:
+        return 1 if trading_today else None
+    elapsed = (today - start).days
+    return 1 + int(trading_today) + sum(
+        replays.is_workday(start + timedelta(days=n)) for n in range(1, elapsed))
+
+
 def positions_detail(acct, frame):
     from .account import money
     from . import clock, universe
-    if not acct:
+    if not acct or not acct.positions:
         return []
     out = []
-    day = clock.clock().date().isoformat()
+    today = clock.clock().date()
+    day = today.isoformat()
+    trading_today = replays.is_workday(today)
     for code, p in acct.positions.items():
         q = frame.get(code)
         last, price_source = p.valuation(q)
@@ -51,6 +69,7 @@ def positions_detail(acct, frame):
                         gain_bp=gain, value=value, cost_value=cost_value,
                         unrealized=value - cost_value, price_source=price_source,
                         buy_ts=p.buy_ts, buy_day=p.buy_day,
+                        holding_days=_holding_days(p.buy_day, today, trading_today),
                         sellable=t0 or p.sellable(day), t0=t0,
                         peak=p.peak))
     return out

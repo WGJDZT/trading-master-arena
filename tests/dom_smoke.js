@@ -153,7 +153,8 @@ const window = {
 const errors = [];
 let conditional = 0, notModified = 0, ok200 = 0;
 let detailMode = 'live', forceSeq = 0, detail200 = 0;
-let fixedCandidates;
+let fixedCandidates, liveHasCurve;
+const hasDayPoints = d => (d.curve || []).some(([m, v]) => m >= 540 && m <= 900 && v > 0);
 const fetchErrors = [];
 let mainFetches = 0;
 
@@ -185,6 +186,8 @@ const sandbox = {
       // 仅对比相同候选的节点复用，避免实盘行情换帧造成候选顺序变化。
       fixedCandidates ??= d.candidates.top;
       d.candidates.top = fixedCandidates;
+      // 盘前真实曲线为空。仅在两轮节点复用测试中补入合成点，恢复真实响应后再核对空图。
+      if (!hasDayPoints(d)) d.curve = [[540, 10000000], [541, 10000100]];
       // 只在测试桩改写响应。首轮异常，第二轮恢复且清仓，检查历史展开保持和合计清零。
       const active = forceSeq === 1;
       const event = {message: '行情 <超时>', count: 2, started_at: 1797817920, last_at: 1797817925,
@@ -207,7 +210,10 @@ const sandbox = {
       return {status: 200, ok: true, headers: {get: () => '"forced-' + forceSeq + '"'},
               json: async () => d};
     }
-    if (isDetail && r.status === 200) detail200++;
+    if (isDetail && r.status === 200) {
+      liveHasCurve = hasDayPoints(await r.clone().json());
+      detail200++;
+    }
     return r;
   },
 };
@@ -444,17 +450,33 @@ if (process.argv.includes('--profile-only')) {
   assert.match(incidentsHtml({last_error_meta:'old'}), /旧版未记录恢复状态/);
   assert.match(incidentsHtml({incidents:{}}), /历史异常 · 暂无/);
   const open = {positions: 2, position_value: 230000, cash: 15804, positions_detail: [
-    {code:'600016',qty:100,cost:10000,last:11000,value:110000,cost_value:100000,unrealized:10000,price_source:'last'},
-    {code:'600900',qty:100,cost:12000,last:12000,value:120000,cost_value:120000,unrealized:0,price_source:'cost'},
+    {code:'600016',qty:100,cost:10000,last:11000,value:110000,cost_value:100000,unrealized:10000,price_source:'last',
+      buy_day:'2026-12-21',buy_ts:1797817920,holding_days:1},
+    {code:'600900',qty:100,cost:12000,last:12000,value:120000,cost_value:120000,unrealized:0,price_source:'cost',
+      buy_day:'2026-12-18',holding_days:2},
   ]};
   patchDeep(box, positionsHtml(open));
   assert(find('600016').innerHTML.includes('最近有效价') && find('600900').innerHTML.includes('按成本价'));
   assert.match(find('totals').innerHTML, /2,300\.00[\s\S]*2,200\.00[\s\S]*\+100\.00/);
+  assert.match(find('age-note').innerHTML, /建仓日计第 1 个交易日，休市日不增加/);
+  const entry = find('entry');
+  assert.match(entry.innerHTML, /建仓 2026-12-21 09:52[\s\S]*持仓第 1 个交易日/);
+  assert.match(find('600900').innerHTML, /建仓 2026-12-18<\/span>[\s\S]*持仓第 2 个交易日/);
+  open.positions_detail[0].holding_days = 2;
+  patchDeep(box, positionsHtml(open));
+  assert.equal(find('entry'), entry);
+  assert.match(entry.innerHTML, /持仓第 2 个交易日/);
+  for (const days of [null, undefined, 0, -1, 1.5]) {
+    open.positions_detail[0].holding_days = days;
+    patchDeep(box, positionsHtml(open));
+    assert.match(entry.innerHTML, /持仓天数暂缺/);
+    assert.doesNotMatch(entry.innerHTML, /持仓第/);
+  }
   assert.match(positionsHtml({...open, positions:1}), /暂未同步/);
   assert.match(heroKpis(open).flat().join(' '), /持仓总市值.*2,300\.00.*158\.04/);
   patchDeep(box, positionsHtml({positions:0,positions_detail:[]}));
-  assert(!find('pos-grid') && !find('estimate') && find('totals').innerHTML.includes('¥ 0.00'));
-  console.log('PASS · 异常发生与恢复、历史展开、旧版记录、持仓汇总、估值来源、空仓和现金展示');
+  assert(!find('pos-grid') && !find('estimate') && !find('age-note') && find('totals').innerHTML.includes('¥ 0.00'));
+  console.log('PASS · 异常发生与恢复、历史展开、旧版记录、持仓汇总、持仓交易日及刷新、估值来源、空仓和现金展示');
   process.exit(0);
 }
 try { vm.runInContext(src, sandbox, {filename: 'app.js'}); }
@@ -559,6 +581,8 @@ catch (e) { errors.push('load: ' + e.stack); }
   const notModifiedBefore = notModified;
   await waitFor(() => notModified > notModifiedBefore && detail200 > detail200Before + 1, '条件请求', 30000);
   const s3 = snapshot();
+  const liveCurveOk = liveHasCurve === true ? !!walkTree(content, n => n.getAttribute('id') === 'dtSvg')
+    : liveHasCurve === false && seen('dtCurve', '当日权益曲线将在交易时段按分钟生成');
   const frozen = s3.grid === s2.grid && s3.timeline === s2.timeline &&
                  s3.curve === s2.curve && s2.timeline.scrollTop === s3.timeline.scrollTop;
 
@@ -581,7 +605,7 @@ catch (e) { errors.push('load: ' + e.stack); }
     incidentsShown, recoveryShown, totalsShown, totalsReset,
     nodesStable: sameNode, rankRows: rankList.children.length, scoreBoardRendered: scoreShown,
     detailPanels: s1.panels.length, detailSameNodes: sameDetail, detailScrollKept: scrollKept,
-    detailCurveSkeleton: !!curveKept, detailStamp: stamp,
+    detailCurveSkeleton: !!curveKept, liveCurveOk, detailStamp: stamp,
     detailChangedRounds: detail200 - detail200Before, detail304: notModified - notModifiedBefore,
     detailFrozen: frozen, detailLayoutOk: layoutOk, detailLayout: layout,
     http200: ok200, conditional, http304: notModified,
@@ -591,7 +615,7 @@ catch (e) { errors.push('load: ' + e.stack); }
   console.log(JSON.stringify(result, null, 2));
   const ok = !errors.length && sameNode && before && notModified >= 1 && scoreShown &&
              incidentsShown && recoveryShown && totalsShown && totalsReset &&
-             sameDetail && scrollKept && curveKept && frozen && layoutOk &&
+             sameDetail && scrollKept && curveKept && liveCurveOk && frozen && layoutOk &&
              !fetchErrors.length && detail200 > detail200Before;
   process.exit(ok ? 0 : 1);
 })();

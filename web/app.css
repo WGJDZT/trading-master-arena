@@ -493,8 +493,12 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
 .pos-nums small{display:block;color:var(--sub);font-size:0.8125rem}
 .pos-estimate,.pos-nums .pos-estimate{font-size:0.875rem;color:var(--gold)}
 .pos-nums b{font:600 0.9375rem var(--mono);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.pos-foot{margin-top:10px;padding-top:9px;border-top:1px dashed var(--line);
-  font:0.8125rem var(--mono);color:var(--sub);display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 8px}
+.pos-age-note{font-size:.9375rem;color:var(--sub);margin:0 0 10px}
+.pos-entry,.pos-foot{color:var(--sub);display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 8px}
+.pos-entry{margin:10px 0 6px;padding-top:9px;border-top:1px dashed var(--line);
+  align-items:baseline;font-size:.875rem;font-variant-numeric:tabular-nums}
+.pos-age{font-size:.9375rem;color:var(--cyan);font-weight:600}
+.pos-foot{font:0.8125rem var(--mono)}
 .rule-hero{padding:16px;border-radius:12px;border:1px solid rgba(34,211,238,.2);
   background:linear-gradient(120deg,rgba(34,211,238,.07),rgba(167,139,250,.05));margin-bottom:16px}
 .rule-hero h3{margin:0 0 6px;font-size:1.125rem;display:flex;align-items:center;gap:10px}
@@ -780,6 +784,17 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
 .sizing-help b{color:var(--ink)}
 .sizing-note{color:var(--sub);font-size:.94rem;line-height:1.7;margin:0 0 12px}
 .sizing-note b,.watch-budget b{color:#89edfc}
+.candidate-dates{display:flex;gap:.55rem;flex-wrap:wrap;margin-bottom:.8rem}
+.candidate-dates button{border:1px solid var(--line2);background:#111e31;color:var(--sub);
+  font:inherit;font-weight:600;cursor:pointer;padding:.5rem .8rem;border-radius:9px}
+.candidate-dates span{margin-left:.5rem;font-size:.92rem;font-weight:400;font-variant-numeric:tabular-nums}
+.candidate-dates button:hover:not(:disabled){border-color:var(--cyan)}
+.candidate-dates button[aria-pressed=true]{background:#103548;border-color:#2b8ea5;color:#b3f4ff}
+.candidate-dates button:disabled{opacity:.62;cursor:default}
+@media(max-width:760px){
+  .candidate-dates button{flex:1 1 9rem;padding:.42rem}
+  .candidate-dates span{display:block;margin:.2rem 0 0}
+}
 .candidate-gap{margin-bottom:10px;color:var(--gold);font-size:.94rem;line-height:1.6}
 .candidate-coverage{margin-top:12px;color:var(--sub);font-size:.9rem;line-height:1.6}
 .candidate-coverage a,.candidate-gap+.empty a{color:var(--cyan);margin:0 .25em;white-space:nowrap}
