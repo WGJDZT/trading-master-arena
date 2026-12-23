@@ -125,7 +125,7 @@ def _signal(key, ctx, q):
         return _etf_strength(result[0]) if result else .5
     change = (q.last / q.prev - 1) * 10000
     premium = (q.last - q.vwap) * 10000 // q.vwap
-    if key == "dragon_board":
+    if key in ("dragon_board", "full_board"):
         return _dragon(ctx, q, p, change, premium)
     if key == "tail_overnight":
         excess = max(0, premium - p["min_strength_bp"])

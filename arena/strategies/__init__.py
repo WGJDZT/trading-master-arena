@@ -2,7 +2,7 @@
 from .base import Strategy, Decision, Context
 from .tail_overnight import TailOvernight
 from .low_dig import LowDig
-from .dragon_board import DragonBoard
+from .dragon_board import DragonBoard, FullBoard
 from .trend_t import TrendT
 from .momentum_break import MomentumBreak
 from .limit_down_bounce import LimitDownBounce
@@ -15,6 +15,7 @@ REGISTRY = {
     "tail_overnight": TailOvernight,
     "low_dig": LowDig,
     "dragon_board": DragonBoard,
+    "full_board": FullBoard,
     "trend_t": TrendT,
     "momentum_break": MomentumBreak,
     "limit_down_bounce": LimitDownBounce,

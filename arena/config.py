@@ -161,9 +161,9 @@ DEFAULT_AGENTS: list[AgentSpec] = [
               note="集合竞价高开 2~8%、开盘不破均价、放量追击"),
     AgentSpec("qmulti", "多因子", "quant", "因", "#2dd4bf",
               note="导入量化引擎：动量/反转/低波/量比 截面打分", params={"engine": "factor_multi"}),
-    AgentSpec("qpair", "配对回归", "quant", "配", "#e879f9",
-              note="导入量化引擎：两票价差 Z-score 均值回归（多头腿逐仓执行）",
-              params={"engine": "pair_trading", "universe": ["601398", "601988"]}),
+    # 参赛编号保持不变，历史日结、资金曲线和浮窗绑定仍属于原席位。
+    AgentSpec("qpair", "全仓打板", "full_board", "板", "#e879f9",
+              note="只持有一只，空仓时择强全仓打板，触发退出时一次清仓"),
     AgentSpec("qvol", "低波轮动", "quant", "波", "#818cf8",
               note="导入量化引擎：历史波动率百分位，低波做多", params={"engine": "volatility"}),
     AgentSpec("qseason", "日历效应", "quant", "季", "#34d399",

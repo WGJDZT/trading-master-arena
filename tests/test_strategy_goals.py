@@ -156,17 +156,27 @@ class StrategyGoalTests(unittest.TestCase):
         self.check("qseason", [FRI, MON], 2, 3, missing=1)
         self.check("qvol", [FRI, MON], 1, 3, missing=1)
 
+    def test_full_board_uses_open_day_limit_independently_of_pair_data(self):
+        self.add(FRI, "600001")
+        self.add(MON, "600001", "卖出")
+        self.add(MON, "600002")
+        self.quotes = {("600001", FRI): (10050, 11060), ("600002", MON): (10000, 10990)}
+        result = self.check("qpair", [FRI, MON], 1, 2)
+        self.assertEqual(result, self.check("dragon", [FRI, MON], 1, 2))
+        self.assertEqual(result["title"], "当日封板率")
+        self.assertIn("涨停价", result["samples"][0]["note"])
+
     def test_pair_requires_both_legs_and_excludes_close_after_flattening(self):
         self.add(FRI)
         self.quotes = {(A, FRI): (200, 200), (B, FRI): (100, 100),
                        (A, MON): (200, 210), (B, MON): (100, 110),
                        (A, TUE): (210, 240), (B, TUE): (110, 110)}
-        self.check("qpair", [FRI, MON], 0, 0, pending=1)
-        self.check("qpair", [FRI, MON, TUE], 1, 1)
+        self.check("pair_trading", [FRI, MON], 0, 0, pending=1)
+        self.check("pair_trading", [FRI, MON, TUE], 1, 1)
         self.add(TUE, A, "卖出")
-        self.check("qpair", [FRI, MON, TUE], 0, 1)
+        self.check("pair_trading", [FRI, MON, TUE], 0, 1)
         del self.quotes[B, MON]
-        self.check("qpair", [FRI, MON, TUE], 0, 0, missing=1)
+        self.check("pair_trading", [FRI, MON, TUE], 0, 0, missing=1)
 
     def test_sqlite_rows_no_sample_and_unsupported_agent(self):
         self.assertIsNone(evaluate("unknown", [], [MON], None))

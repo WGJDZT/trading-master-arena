@@ -19,8 +19,9 @@ from arena.account import Account, charges, money
 from arena.strategies.quant_holding import DailyReview, WINDOWS
 
 
-ENGINES = {"qmulti": "factor_multi", "qpair": "pair_trading",
-           "qvol": "volatility", "qseason": "seasonality"}
+# 只回放当前量化选手。旧配对实验可以单独指定，不能用全仓打板的席位名出报告。
+ACTIVE = {s.id: s.params["engine"] for s in config.DEFAULT_AGENTS if s.strategy == "quant"}
+ENGINES = {**ACTIVE, "pair_trading": "pair_trading"}
 PAIR = ("601398", "601988")
 
 
@@ -134,7 +135,7 @@ class ImmediatePairReview(DailyReview):
         return ""
 
 
-def simulate(days, start, split, engines=ENGINES, pair_immediate=False):
+def simulate(days, start, split, engines=ACTIVE, pair_immediate=False):
     history = defaultdict(list)
     focus = set()
     books = {(key, phase, variant): Book() for key in engines
@@ -147,11 +148,12 @@ def simulate(days, start, split, engines=ENGINES, pair_immediate=False):
             bars = dict(sorted(history.items()))
             for key in engines:
                 engine = ENGINES[key]
-                available = focus | set(PAIR) if key == "qpair" else focus
+                paired = engine == "pair_trading"
+                available = focus | set(PAIR) if paired else focus
                 picks = candidates(engine, day, bars, available)
                 signals[key, phase] += bool(picks)
-                cls = ImmediatePairReview if pair_immediate and key == "qpair" else DailyReview
-                review = cls(engine, day, bars, PAIR if key == "qpair" else None)
+                cls = ImmediatePairReview if pair_immediate and paired else DailyReview
+                review = cls(engine, day, bars, PAIR if paired else None)
                 books[key, phase, "base"].step(index, today, picks, None, engine, day, bars)
                 books[key, phase, "dynamic"].step(index, today, picks, review, engine, day, bars)
         # 所有当日交易完成后才发布当日收盘、成交量和次日的活跃池。
@@ -174,9 +176,12 @@ def main():
     parser.add_argument("--start", default="2026-07-31")
     parser.add_argument("--split", default="2026-11-23")
     parser.add_argument("--end", default="2026-12-18")
-    parser.add_argument("--agent", nargs="+", choices=ENGINES, default=list(ENGINES))
+    parser.add_argument("--agent", nargs="+", choices=ENGINES,
+                        help="默认仅回放参赛量化选手，旧配对实验请指定 pair_trading")
     parser.add_argument("--pair-immediate", action="store_true", help="复现只看价比的配对初稿")
     args = parser.parse_args()
+    if not args.agent:
+        args.agent = ["pair_trading"] if args.pair_immediate else list(ACTIVE)
     if not (args.warmup < args.start < args.split <= args.end):
         parser.error("需满足 warmup < start < split <= end")
     days, digest = read_bars(args.db, args.warmup, args.end)

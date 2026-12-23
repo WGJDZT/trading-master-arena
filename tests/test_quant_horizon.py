@@ -150,5 +150,12 @@ class QuantHorizonTests(unittest.TestCase):
         self.assertEqual(late["base"]["held"], 0)
 
 
+    def test_default_quant_replay_excludes_the_reassigned_board_seat(self):
+        agents = {row["agent"] for row in backtest.simulate({}, TODAY, TODAY)}
+        self.assertEqual(agents, {"qmulti", "qseason", "qvol"})
+        archive = list(backtest.simulate({}, TODAY, TODAY, ["pair_trading"]))
+        self.assertEqual({row["agent"] for row in archive}, {"pair_trading"})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -206,6 +206,10 @@ class Agent:
                     self.log.info("settle base fix %s -> %s", s.base, base)
                     s.base = base
             params = store.meta(self.db, "params")
+            # 切换选手后，原配对参数中的正数止损和指定股票池均不适用于打板。
+            # 保留原始记录，直到新策略完成自己的正常盘后复盘。
+            if self.spec.strategy == "full_board" and params and "engine" in params:
+                params = None
             if params:
                 self.strategy.params = {**self.strategy.params, **params}
             if isinstance(self.strategy, TrendT):
@@ -398,6 +402,8 @@ class Agent:
         room = policy["room"]
         picked: set[str] = set(self.account.positions)
         rounds = max(1, MAX_POSITIONS - len(picked)) if room and (policy["available"] or out) else 1
+        if self.spec.strategy == "full_board":
+            rounds = 1
         rank = 0
         unquoted = None
         for i in range(rounds + 1):
@@ -489,9 +495,10 @@ class Agent:
             return "做T指令与策略不符"
         if trend:
             self.strategy.expire(now.date().isoformat(), clock.minute(now))
-        # 等写入和提交都成功再接受做 T 结果，数据库回滚不留下虚假减仓或回补。
+        # 做 T 与单票全仓都在写入并提交后再发布持仓，避免回滚后出现虚假成交。
         hft = isinstance(self.strategy, EtfHft)
-        account = deepcopy(self.account) if trend or hft else self.account
+        single = self.spec.strategy == "full_board"
+        account = deepcopy(self.account) if trend or hft or single else self.account
         with self.db:
             if d.action == "买入":
                 if hft:
@@ -562,9 +569,9 @@ class Agent:
         if isinstance(self.strategy, TrendT):
             self.account = account
             self.strategy.on_fill(f)
-        elif hft:
+        elif hft or single:
             self.account = account
-            if f.side == "卖出" and f.code not in account.positions:
+            if hft and f.side == "卖出" and f.code not in account.positions:
                 self.strategy.record_exit(f.code, f.ts)
         self.status = f"{label} {d.code}"
         return f

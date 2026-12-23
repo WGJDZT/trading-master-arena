@@ -41,10 +41,7 @@ class StrengthTests(unittest.TestCase):
         yield ("hft", self.ctx(10240, avg=10260, opening=10230, high=10400, low=10100, kind="etf"),
                self.ctx(10350, avg=10290, opening=10210, high=10400, low=10100, kind="etf"))
 
-        def pair(last):
-            return self.ctx(10300, {self.a: self.bars([9900, 10100] * 30 + [last]),
-                                    self.b: self.bars([10000] * 61)})
-        yield "qpair", pair(9750), pair(9500)
+        yield "qpair", self.ctx(10710, default, 10700), self.ctx(10980, default, 10400)
 
         def vol(flat):
             return self.ctx(10300, {self.a: self.bars([9700, 10300] * 10 + [10000] * flat)})
@@ -57,6 +54,14 @@ class StrengthTests(unittest.TestCase):
             return self.ctx(10300, bars)
         yield "qseason", momentum(10, 600000), momentum(90, 600000)
         yield "qmulti", momentum(10, 650000), momentum(90, 1800000)
+
+    def test_legacy_pair_engine_still_scores_custom_pair_signals(self):
+        def pair(last):
+            bars = {self.a: self.bars([9900, 10100] * 30 + [last]),
+                    self.b: self.bars([10000] * 61)}
+            return daily_strength("pair_trading", self.now.date().isoformat(), bars,
+                                  self.a, [self.a, self.b])
+        self.assertGreater(pair(9500), pair(9750) + 10)
 
     def test_twelve_agents_distinguish_accepted_signals_without_mutation(self):
         specs = {s.id: s for s in DEFAULT_AGENTS}

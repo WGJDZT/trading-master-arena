@@ -14,6 +14,7 @@ from .strategies.limit_down_bounce import _base_close, _prior_days
 # 左闭右开。低位挖掘自身没有时间门槛，只受个体运行器的交易时段约束。
 _RANGES = {
     "dragon_board": (570, 880),
+    "full_board": (570, 880),
     "trend_t": (575, 870),
     "momentum_break": (575, 870),
     "limit_down_bounce": (585, 870),
@@ -87,8 +88,8 @@ def basis(strategy_key: str, ctx: Context, code: str) -> str:
     if strategy_key == "gap_momentum":
         gap = (q.opening / q.prev - 1) * 10000
         return f"高开与均价强度合计 {gap + strength:.1f} bp"
-    chg = (q.last / q.prev - 1) * 10000
-    if strategy_key == "dragon_board":
+    if strategy_key in ("dragon_board", "full_board"):
+        chg = strategy._change_bp(q)
         streak = 0
         for bar in reversed(bars[:-1]):
             if bar["close"] <= 0 or bar["close"] < bar["high"] * 0.995:
@@ -96,6 +97,7 @@ def basis(strategy_key: str, ctx: Context, code: str) -> str:
             streak += 1
         return f"连续近高收盘 {streak} 日 · 涨幅 {chg / 100:+.2f}%"
     if strategy_key == "momentum_break" and len(bars) > p["lookback"]:
+        chg = (q.last / q.prev - 1) * 10000
         hist = bars[-p["lookback"] - 1:-1]
         vr = q.volume / (mean(b["volume"] for b in hist[-5:]) or 1)
         return f"突破评分 {chg + strength + int(vr * 100):.1f} · 量比 {vr:.2f}"

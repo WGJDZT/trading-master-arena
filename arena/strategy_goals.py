@@ -5,8 +5,10 @@ import re
 from dataclasses import dataclass
 
 
+_BOARD_GOAL = ("当日封板率", "买入当日收盘封板次数 ÷ 总开仓次数。收盘价须等于昨收上浮 10% 后按分四舍五入的涨停价。")
 _GOALS = {
-    "dragon": ("当日封板率", "买入当日收盘封板次数 ÷ 总开仓次数。收盘价须等于昨收上浮 10% 后按分四舍五入的涨停价。"),
+    "dragon": _BOARD_GOAL,
+    "qpair": _BOARD_GOAL,
     "trend": ("做T降本率", "每次高抛当日按原股数接回，扣除双边费用后价差为正。"),
     "hft": ("日内止盈达成率", "开仓当日以“日内T止盈”清仓，超时、止损或尾盘退出不计达标。"),
     "tail": ("隔夜溢价兑现率", "开仓后第一个交易日清仓，扣除双边费用后整轮净盈利。"),
@@ -17,7 +19,7 @@ _GOALS = {
     "qmulti": ("量化目标达成清仓率", "以“量化目标达成”清仓，尚未清仓的开仓待观察。"),
     "qseason": ("动量延续率", "下一交易日收盘价高于开仓日收盘价。"),
     "qvol": ("波动收敛率", "下一交易日收盘涨跌幅的绝对值小于开仓日，两天各自以昨收为基准。"),
-    "qpair": ("配对比值回升率", "开仓后仍持仓的收盘时点，601398 与 601988 的收盘价比值曾高于开仓日。"),
+    "pair_trading": ("配对比值回升率", "开仓后仍持仓的收盘时点，601398 与 601988 的收盘价比值曾高于开仓日。"),
 }
 
 
@@ -139,7 +141,7 @@ def _price_goal(agent_id, first, next_day, prices):
         return "missing", "开仓日缺少已核实的收盘行情"
     prev, close = current
     evidence = f"收盘 {close / 1000:.3f} 元"
-    if agent_id == "dragon":
+    if agent_id in ("dragon", "qpair"):
         limit = (prev * 110 + 500) // 1000 * 10  # 厘换分，按分四舍五入，再转回厘
         return close == limit, f"{evidence} · 涨停价 {limit / 1000:.2f} 元"
     if agent_id == "reverse":
@@ -199,7 +201,7 @@ def evaluate(agent_id, fills, days, prices):
             next_day = days[index + 1] if index + 1 < len(days) else None
             if agent_id in ("trend", "tail", "low", "hft", "qmulti"):
                 result, note = _exit_goal(agent_id, trade, next_day)
-            elif agent_id == "qpair":
+            elif agent_id == "pair_trading":
                 result, note = _pair_goal(trade, days, index, quote)
             else:
                 result, note = _price_goal(agent_id, first, next_day, quote)

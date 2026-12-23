@@ -77,6 +77,21 @@ class ExitHints(unittest.TestCase):
         self.assertEqual(board["at"], 0)
         self.assertIn("9.500", board["condition"])
 
+    def test_full_board_tracks_lock_review_and_complete_sale(self):
+        key = "full_board"
+        locked = projection(key, context(key, age=0, last=9300))
+        self.assertEqual(locked["side"], "观察")
+        self.assertIn("T+1", locked["condition"])
+        review = projection(key, context(key, hm=940))
+        self.assertEqual(review["at"], stamp(950))
+        self.assertIn("封板复核", review["condition"])
+        self.assertIn("止损≤9.500", review["condition"])
+        blocked = projection(key, context(key, last=9300, bid=0))
+        self.assertEqual((blocked["side"], blocked["price"]), ("观察", 0))
+        sale = projection(key, context(key, last=9300))
+        self.assertEqual((sale["side"], sale["priority"]), ("卖出", 100))
+        self.assertIn("全部卖出 1000 股", sale["condition"])
+
     def test_trend_available_cover_and_risk_priority(self):
         key = "trend_t"
         ctx = context(key, last=10200)

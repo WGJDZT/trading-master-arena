@@ -56,4 +56,7 @@ def read(agent, day):
                 logging.warning("invalid minute record for %s on %s", code, date)
             return None
 
-        return strategy_goals.evaluate(agent.spec.id, fills, days, prices)
+        key = agent.spec.id
+        if key == "qpair" and getattr(agent.spec, "params", {}).get("engine") == "pair_trading":
+            key = "pair_trading"
+        return strategy_goals.evaluate(key, fills, days, prices)

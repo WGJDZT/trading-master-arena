@@ -52,7 +52,8 @@ class AdaptiveSizingTests(unittest.TestCase):
 
     def tick(self, a, frame):
         # 低位挖掘贴均线。趋势做 T 站上均线。两者的现价均等于日内均价。
-        bars = {c: [{"close": q.last - (100 if a.spec.strategy == "trend_t" else 0)}] * 21
+        bars = {c: [{"close": q.last - (100 if a.spec.strategy == "trend_t" else 0),
+                     "high": q.last}] * 21
                 for c, q in frame.items()}
         a.quotes.frame_version += 1
         with patch.object(clock, "clock", return_value=self.now), \
@@ -130,7 +131,8 @@ class AdaptiveSizingTests(unittest.TestCase):
                          for c in range(first, first + MAX_POSITIONS)}
                 orders = [Decision("买入", code, strength=0) for code in frame]
                 a._execute_all(self.now, orders, frame)
-                self.assertEqual(len(self.today(a)), 6 if profile.id == "trend" else MAX_POSITIONS)
+                expected = {"trend": 6, "qpair": 1}.get(profile.id, MAX_POSITIONS)
+                self.assertEqual(len(self.today(a)), expected)
 
     def test_live_equity_cash_floor_when_the_last_purchase_is_constrained(self):
         for agent_id, qty, reserve_pct in (("low", 26500, 8), ("trend", 17000, 40)):
@@ -181,12 +183,109 @@ class AdaptiveSizingTests(unittest.TestCase):
         self.assertEqual(a._entry_plan(frame)["cash_floor"], 0)
         self.assertEqual(a.watch_event["items"][0]["code"], buys[0]["code"])
 
+    def test_full_board_reuses_seat_but_not_pair_parameters(self):
+        a = self.agent("qpair")
+        self.assertEqual(a.spec.strategy, "full_board")
+        old = dict(engine="pair_trading", universe=["600001", "600002"],
+                   stop_bp=200, target_bp=400)
+        with a.db:
+            store.put(a.db, "params", old)
+        with patch.object(clock, "clock", return_value=self.now):
+            a._bootstrap()
+        self.assertEqual(a.strategy.params, dict(min_pct=700, max_pct=980, stop_bp=-500,
+                                                 max_hold_days=1))
+        self.assertEqual(store.meta(a.db, "params"), old)
+        self.assertFalse(self.today(a))
+        for _ in range(15):
+            tuned, _ = a.strategy.tune(dict(trades=8, win_rate=20))
+        self.assertLess(tuned["min_pct"], tuned["max_pct"])
+        self.assertGreater(tuned["min_pct"], 700)
+        with a.db:
+            store.put(a.db, "params", tuned)
+        b = self.agent("qpair")
+        b.db = a.db
+        b.account = store.load(a.db)
+        with patch.object(clock, "clock", return_value=self.now):
+            b._bootstrap()
+        self.assertEqual(b.strategy.params, tuned)
+
+    def test_full_board_round_trip_only_one_position_and_all_affordable_lots(self):
+        a = self.agent("qpair")
+        frame = {code: replace(self.quote(code, px), prev=10000, ask=ask)
+                 for code, px, ask in (("600001", 10980, 0), ("600002", 10950, 10950),
+                                       ("600003", 10880, 10880))}
+        key = "600002"
+        self.tick(a, frame)
+        buy, = self.today(a)
+        self.assertEqual(buy["code"], key)
+        self.assertIn("全仓打板", buy["reason"])
+        self.assertIn("目标 100.00%", buy["reason"])
+        self.assertEqual(set(a.account.positions), {key})
+        self.assertEqual(buy["qty"] % 100, 0)
+        self.assertGreaterEqual(a.account.cash, 0)
+        next_lot = money(buy["price"], buy["qty"] + 100)
+        self.assertGreater(next_lot + sum(charges("买入", next_lot)), INITIAL_CENTS)
+        self.assertEqual(a._entry_plan(frame)["budget"], 0)
+        # 持有时出现新的高分票，已有持仓同时跌破止损，T+1 当日仍不动。
+        frame[key] = self.quote(key, 10000)
+        frame["600004"] = replace(self.quote("600004", 10980), prev=10000)
+        self.tick(a, frame)
+        self.assertEqual(len(self.today(a)), 1)
+        self.assertIn("上限", a._execute_one(self.now, Decision("买入", "600004"), frame))
+        # 次日先检查封死无买一，再恢复可卖报价。清仓后下一帧才重新选股。
+        self.now += timedelta(days=1)
+        frame = {k: replace(v, ts=int(self.now.timestamp())) for k, v in frame.items()}
+        frame[key] = replace(self.quote(key, 9000), prev=10000, bid=0)
+        self.tick(a, frame)
+        self.assertEqual(self.today(a), [])
+        frame[key] = self.quote(key, 10000)
+        self.tick(a, frame)
+        sale, = self.today(a)
+        self.assertEqual((sale["side"], sale["code"], sale["qty"]), ("卖出", key, buy["qty"]))
+        self.assertFalse(a.account.positions)
+        remaining = a.account.cash
+        self.tick(a, frame)
+        new = self.today(a)[1]
+        self.assertEqual(new["code"], "600004")
+        self.assertEqual(new["qty"], a.account.max_position_qty(new["price"], remaining))
+        self.assertEqual(len(a.account.positions), 1)
+
+    def test_full_board_transaction_failure_does_not_publish_buy_or_sale(self):
+        a = self.agent("qpair")
+        for offset, side in enumerate(("买入", "卖出")):
+            now = self.now + timedelta(days=offset)
+            frame = {self.base: self.quote(self.base, when=now)}
+            order = Decision(side, self.base)
+            before = a.account.snapshot()
+            with patch.object(store, "save", side_effect=sqlite3.OperationalError("模拟中断")):
+                with self.assertRaises(sqlite3.OperationalError):
+                    a._execute_one(now, order, frame)
+            self.assertEqual(a.account.snapshot(), before)
+            self.assertEqual(store.load(a.db).snapshot(), before)
+            self.assertTrue(store.verify(a.db))
+            self.assertEqual(a._execute_one(now, order, frame).side, side)
+        self.assertFalse(a.account.positions)
+        self.assertTrue(store.verify(a.db))
+
+    def test_full_board_enters_only_inside_range_and_with_valid_ask(self):
+        for px, ask, accepted in ((10699, 10699, False), (10700, 10700, True),
+                                  (10980, 10980, True), (10981, 10981, False),
+                                  (10980, 0, False), (10980, 10990, False)):
+            with self.subTest(px=px, ask=ask):
+                a = self.agent("qpair")
+                self.tick(a, {self.base: replace(self.quote(self.base, px), prev=10000, ask=ask)})
+                self.assertEqual(bool(self.today(a)), accepted)
+
     def test_signal_can_outweigh_order_without_forcing_full_exposure(self):
         hist = dict(wins=4, trades=11, symbols={})
         for key in sizing.PROFILES:
             args = dict(strategy=key, code="600001")
             low = sizing.plan(hist, INITIAL_CENTS, INITIAL_CENTS, 0, strength=10, rank=1, **args)
             high = sizing.plan(hist, INITIAL_CENTS, INITIAL_CENTS, 1, strength=94, rank=2, **args)
+            if key == "full_board":
+                self.assertEqual((low["limit"], low["cash_floor"], low["budget"]), (1, 0, INITIAL_CENTS))
+                self.assertEqual((high["room"], high["budget"]), (0, 0))
+                continue
             self.assertGreater(high["budget"], low["budget"]*1.5, key)
             self.assertLessEqual(high["weight_bp"], high["cap_bp"])
             self.assertEqual(low["limit"], 6 if key == "trend_t" else 10)
@@ -202,6 +301,10 @@ class AdaptiveSizingTests(unittest.TestCase):
                                      strategy=key, strength=score) for score in (25, 50, 75, 90, 100)]
                 weights = [p["weight_bp"] for p in plans]
                 with self.subTest(key=key, wins=wins):
+                    if key == "full_board":
+                        self.assertEqual(weights, [10000]*5)
+                        self.assertEqual([p["budget"] for p in plans], [INITIAL_CENTS]*5)
+                        continue
                     self.assertEqual(weights, sorted(set(weights)))
                     self.assertLessEqual(weights[-1], plans[-1]["cap_bp"])
                     self.assertGreater(weights[-1], weights[0])

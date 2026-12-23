@@ -38,6 +38,7 @@ class PickerTests(unittest.TestCase):
         self.assertEqual(windows("low_dig"), ((570, 690), (780, 900)))
         self.assertEqual(windows("tail_overnight"), ((890, 897),))
         self.assertEqual(windows("quant"), ((580, 690), (780, 880)))
+        self.assertEqual(windows("full_board"), ((570, 690), (780, 880)))
         self.assertEqual(windows("gap_momentum", dict(window=[710, 740])), ())
 
     def test_first_round_matches_all_twelve_strategy_instances(self):
@@ -56,8 +57,6 @@ class PickerTests(unittest.TestCase):
                     stocks[a] = self.bars([9700, 10300, 9800, 10200] + [10000] * 21)
                 elif spec.id in ("qmulti", "qseason"):
                     stocks[a] = self.bars([9950 + i * 2 for i in range(25)])
-                elif spec.id == "qpair":
-                    stocks = {a: self.bars([9900, 10100] * 30 + [9400]), b: self.bars([10000] * 61)}
                 key = spec.strategy
                 ctx = self.ctx(qa, qb, params=dict(spec.params), bars=stocks)
                 saved = deepcopy(ctx)
@@ -68,8 +67,30 @@ class PickerTests(unittest.TestCase):
                 self.assertEqual(out["code"], actual.code)
                 self.assertTrue(out["basis"])
                 self.assertEqual(out["basis"], basis(key, ctx, actual.code))
-                self.assertNotIn("全仓", out["reason"])
+                if spec.id == "qpair":
+                    self.assertEqual(key, "full_board")
+                    self.assertIn("全仓打板", out["reason"])
+                    self.assertIn("连续近高收盘", out["basis"])
+                else:
+                    self.assertNotIn("全仓", out["reason"])
                 self.assertEqual(ctx, saved)
+
+    def test_pair_engine_can_still_be_selected_separately(self):
+        bars = {self.a: self.bars([9900, 10100] * 30 + [9400]), self.b: self.bars([10000] * 61)}
+        ctx = self.ctx(self.q(self.a), self.q(self.b), bars=bars,
+                       params=dict(engine="pair_trading", universe=[self.a, self.b]))
+        out = pick("quant", ctx)
+        self.assertEqual(out["code"], self.a)
+        self.assertIn("配对价比", out["basis"])
+
+    def test_full_board_includes_exact_upper_bound_and_skips_unquoted_leader(self):
+        edge = self.q(self.a, 10980)
+        out = pick("full_board", self.ctx(edge))
+        self.assertEqual(out["code"], self.a)
+        self.assertIn("+9.80%", out["basis"])
+        self.assertFalse(pick("full_board", self.ctx(self.q(self.a, 10990)))["code"])
+        out = pick("full_board", self.ctx(replace(edge, ask=0, ask_size=0), self.q(self.b)))
+        self.assertEqual(out["code"], self.b)
 
     def test_ranks_by_strategy_not_turnover_for_previews_and_close(self):
         most_active = self.q(self.b, 10900, amount=21500000, volume=2000000)

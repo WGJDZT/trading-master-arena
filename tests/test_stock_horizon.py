@@ -11,7 +11,7 @@ NOW = datetime(2026, 12, 21, 10, 0, tzinfo=clock.CN)
 DAYS = tuple(sorted((NOW-timedelta(days=i)).date().isoformat()
                     for i in range(1, 55) if (NOW-timedelta(days=i)).weekday() < 5))
 CODE = "600001"
-KEYS = ["dragon_board", "tail_overnight", "momentum_break", "limit_down_bounce",
+KEYS = ["dragon_board", "full_board", "tail_overnight", "momentum_break", "limit_down_bounce",
         "gap_momentum", "low_dig", "trend_t"]
 
 

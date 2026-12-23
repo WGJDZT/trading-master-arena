@@ -972,8 +972,9 @@
     return summary + (estimated ? `<p class="pos-estimate" data-k="estimate">${estimated} 只缺少行情，按卡片所示价格估值。</p>` : '')
       + `<div class="pos-grid" data-k="pos-grid">${ps.map(p => {
         const source = {last: '按最近有效价估值', cost: '按成本价估值'}[p.price_source];
-        const availability = !p.sellable ? 'T+1 锁定' :
-          (p.sellable_qty > 0 && p.sellable_qty < p.qty ? '可卖 ' + Number(p.sellable_qty).toLocaleString('zh-CN') + ' 股' : '可卖');
+        const availability = !p.sellable ? 'T+1 锁定'
+          : p.sellable_qty > 0 && p.sellable_qty < p.qty ? '可卖 ' + Number(p.sellable_qty).toLocaleString('zh-CN') + ' 股'
+          : d.strategy_key === 'full_board' ? '可整仓卖出' : '可卖';
         return `
       <div class="pos-card" data-k="${esc(p.code)}" style="--pc:${d.color}">
         <div class="pos-h" data-k="h"><b>${esc(p.name)}</b><code>${esc(p.code)}</code>
@@ -1011,11 +1012,14 @@
     const s = d.sizing;
     if (!s) return '';
     const trend = d.strategy_key === 'trend_t';
+    const single = d.strategy_key === 'full_board';
     const modern = s.cap_bp != null;
     const floor = s.cash_floor || 0, cover = s.cover || 0;
     const free = Math.max(0, s.available ?? ((d.cash || 0) - floor - cover));
     const room = s.room ?? Math.max(0, s.limit - s.held);
-    const status = !room ? '持仓数量已达上限，暂停开新仓'
+    const status = single ? (!room ? '已持有 1 只，清仓前不加仓、不开新仓'
+      : free ? '当前空仓，下一次只买打板首选，按全部可用现金计算股数' : '当前空仓，暂无可用资金')
+      : !room ? '持仓数量已达上限，暂停开新仓'
       : !free ? '扣除预留后暂无新仓资金'
       : `还有 ${room} 个空位` + (modern ? '，逐只按信号强度、顺位和历史表现分配资金' : '，有买入信号时才开仓');
     const history = s.trades ? s.wins + ' 胜 / ' + s.trades + ' 笔 · ' + (100 * s.wins / s.trades).toFixed(1) + '%' : '尚无完整平仓记录';
@@ -1024,22 +1028,27 @@
       ['现金预留目标', '¥ ' + yuan(floor + cover), trend
         ? `固定 ${bpv(s.reserve_bp)} · 待回补 ¥ ${yuan(cover)}`
         : s.reserve_bp ? '占权益 ' + bpv(s.reserve_bp) : '不设固定现金预留'],
-      ['新仓可用', '¥ ' + yuan(room ? free : 0), !room ? '没有空位' : '占权益 ' + shareOf(free, d.equity)],
+      single ? ['现金余额', '¥ ' + yuan(d.cash), room ? '全部纳入开仓预算' : '整手取整后的余额不追加买入']
+        : ['新仓可用', '¥ ' + yuan(room ? free : 0), !room ? '没有空位' : '占权益 ' + shareOf(free, d.equity)],
       ['策略平滑胜率', bp(s.rate_bp), history],
-      ...(modern ? [['单票开仓上限', bpv(s.cap_bp), '按当前权益计算，最高 ¥ ' + yuan(Math.floor(d.equity * s.cap_bp / 10000))]] : []),
-      [modern ? '首选预算示例' : '新仓预算示例', '¥ ' + yuan(s.budget),
+      ...(single ? [['单票开仓比例', '100%', '只持有 1 只 · 计入费用后按整手买入']]
+        : modern ? [['单票开仓上限', bpv(s.cap_bp), '按当前权益计算，最高 ¥ ' + yuan(Math.floor(d.equity * s.cap_bp / 10000))]] : []),
+      single ? ['全仓买入预算', '¥ ' + yuan(room ? s.budget : 0), room ? '信号强度和胜率不影响金额' : '清仓后重新计算']
+      : [modern ? '首选预算示例' : '新仓预算示例', '¥ ' + yuan(s.budget),
         modern ? `信号强度 ${s.strength ?? 50} 分 · 占权益 ${shareOf(s.budget, d.equity)}` : '未计同标的历史和整手取整']
     ];
     return panel('智能仓位', 'POSITION SIZING', status + (trend ? '。回补资金单独预留，按实际减仓股数接回。' : '。'),
       `<div class="sizing-grid${modern ? ' by-signal' : ''}" data-k="sizing">${stats.map(([label,value,note]) =>
         `<div data-k="${esc(label)}"><small>${esc(label)}</small><b>${esc(value)}</b><span>${esc(note)}</span></div>`).join('')}</div>
       ${explain ? `<div class="sizing-help" data-k="formula">
-        <p><b>历史胜率</b>　取本个体最近 50 笔完整平仓，扣费后盈利才算胜。分批卖出和回补不重复计数。策略平滑胜率为（胜笔数 + 4）÷（平仓笔数 + 8），暂无记录时从 50% 起步。</p>
+        <p><b>历史胜率</b>　取本个体最近 50 笔完整平仓，扣费后盈利才算胜。${single ? '' : '分批卖出和回补不重复计数。'}策略平滑胜率为（胜笔数 + 4）÷（平仓笔数 + 8），暂无记录时从 50% 起步。</p>
         ${modern ? `<p><b>信号强弱</b>　入选后按本策略的选股条件打分。0～39 分为弱，40～69 分为中，70～100 分为强。完整平仓后，按开仓时的强度计入对应档位。没有记录强度的旧交易不分档。</p>
         <p><b>调整胜率</b>　从其他记录的平滑胜率起步，依次纳入同档其他标的、同标的胜负，每一步将上一步的胜率折算为 8 笔。每笔交易只归入一组。</p>
-        <p><b>单票预算</b>　信号越强、调整胜率越高，越接近单票上限。${d.params?.engine === 'volatility' || d.id === 'qvol' ? '低波轮动的同分顺位来自股票代码，不影响预算。' : '同轮顺位靠后时调低增配金额。'}胜率只影响金额，持仓数量上限为 ${esc(s.limit)} 只。</p>
+        ${single ? '<p><b>全仓打板</b>　空仓时只买第一顺位。信号强度、顺位和历史胜率不改变买入预算。卖出信号触发后，一次卖出全部可卖股数。</p>'
+          : `<p><b>单票预算</b>　信号越强、调整胜率越高，越接近单票上限。${d.params?.engine === 'volatility' || d.id === 'qvol' ? '低波轮动的同分顺位来自股票代码，不影响预算。' : '同轮顺位靠后时调低增配金额。'}胜率只影响金额，持仓数量上限为 ${esc(s.limit)} 只。</p>`}
         ${d.strategy_key === 'dragon_board' ? '<p><b>龙头打板</b>　增配时对信号强度比例取平方根，再向下取整到整数百分比。例如 64 分按 80% 的强度计算增配，历史分档仍用原始 64 分。</p>' : ''}` : ''}
-        <p><b>实际成交</b>　每笔成交后重算可用资金，扣除预留后按整手向下取整。卖一缺失或预算不足一手及费用时跳过。各票预算见「选股视野」的当日候选备案池。</p>
+        <p><b>实际成交</b>　${single ? '以全部可用现金支付股款和买入费用，按每手 100 股向下取整。余额可能不足一手，实际仓位会随股价变化。'
+          : '每笔成交后重算可用资金，扣除预留后按整手向下取整。'}卖一缺失或预算不足一手及费用时跳过。各票预算见「选股视野」的当日候选备案池。</p>
       </div>` : ''}`, 'd12');
   }
 
@@ -1122,20 +1131,25 @@
         '入选后仍需有可用仓位、有效卖一报价，且单仓预算能覆盖一手股票及费用。',
       ],
     };
-    if (key === 'dragon_board') return {
-      title: '龙头打板', tag: '强势接力',
-      summary: '在大幅上涨的股票中，优先选近期连续收在当日高位的股票，次日起跟踪封板和回落。',
+    const single = key === 'full_board';
+    if (key === 'dragon_board' || single) return {
+      title: single ? '全仓打板' : '龙头打板', tag: single ? '单票全仓' : '强势接力',
+      summary: single ? '空仓时只买入打板首选，用全部可用现金按整手买入。持仓期间不加仓，触发退出条件时一次清仓。'
+        : '在大幅上涨的股票中，优先选近期连续收在当日高位的股票，次日起跟踪封板和回落。',
       entry: [
         '09:30 起至 14:40 前，在连续交易时段内选股。',
-        `报价有效且昨收为正。现价较昨收上涨 ${bpv(p.min_pct ?? 700)} 至 ${bpv(p.max_pct ?? 1005)}，含两端，并且不低于卖一价。`,
+        `报价有效且昨收为正。现价较昨收上涨 ${bpv(p.min_pct ?? 700)} 至 ${bpv(p.max_pct ?? (single ? 980 : 1005))}，含两端，并且不低于卖一价。`,
         '跳过最新一条日线，向前连续统计收盘价达到当日最高价 99.5% 的天数。',
         '有卖一报价的优先，再按连续天数、涨幅、股票代码从大到小选择。缺少卖一的候选只备案。',
+        ...(single ? ['只买第一顺位，单笔预算为可用现金的 100%。扣除费用后按整手买入最大股数。'] : []),
       ],
       exit: [
         `次日起可卖。现价相对成本的涨跌幅不高于 ${bpv(p.stop_bp ?? -500)} 时，触发止损。`,
         '首次复核日 09:50 起，涨停时继续持有。未封板时，若仍盈利、涨幅至少 5%、守住开盘价且距日高回落不超过 1%，可持有至第 5 日。',
+        ...(single ? ['触发止损或持有期复核转弱时，一次卖出全部可卖股数。'] : []),
       ],
       risk: [
+        ...(single ? ['每次只持有 1 只股票，股价波动会影响几乎全部权益。'] : []),
         '近期连续收在高位有助于提高排序，即使没有连板记录也可能入选。',
         '受 T+1 限制。缺少有效报价或仍在跌停时暂不卖出。',
         '买入需要有效卖一报价，卖出需要有效买一报价。',
@@ -1340,7 +1354,7 @@
   }
 
   function parameterRows(d) {
-    const p = d.params || {}, dragon = d.strategy_key === 'dragon_board';
+    const p = d.params || {}, dragon = d.strategy_key === 'dragon_board' || d.strategy_key === 'full_board';
     const labels = {
       target_bp:'相对成本的止盈幅度', stop_bp:dragon ? '相对成本的止损线' : '止损幅度',
       max_hold_days:dragon ? '首次强度复核日' : '隔夜持仓到期日', min_turnover_bp:'最低换手率',
@@ -1396,7 +1410,8 @@
         <div class="rule-terms" data-k="terms">
           <span><b>交易范围</b>${esc(regime)}</span>
           <span><b>评估时间</b>09:30–11:30 和 13:00–15:00，仅在收到新一轮行情时评估。</span>
-          <span><b>执行顺序</b>先卖出，再回补，最后按原信号顺序开新仓。达到当前上限时只记录候选。</span>
+          <span><b>执行顺序</b>${d.strategy_key === 'full_board' ? '有仓时只管理这一只，其他候选仅备案。清仓后才能开新仓。'
+            : '先卖出，再回补，最后按原信号顺序开新仓。达到当前上限时只记录候选。'}</span>
         </div>`, 'd12')}
       ${sizingPanel(d, true)}
       ${panel('当前参数', 'PARAMETERS', '比例按百分比显示，100 个基点等于 1%。预留参数仅供核对。',
@@ -1421,12 +1436,14 @@
 
   function watchRow(d, w) {
     const sized = d.sizing;
+    const single = d.strategy_key === 'full_board';
     const blocked = w.held ? '已持仓' : w.rank === 0 ? '无卖一'
+      : single && (sized?.room === 0 || w.rank !== 1) ? '仅备案'
       : sized?.room === 0 ? '没有空位' : w.budget === 0 ? '无可用资金' : '';
     const reason = w.reason || w.thought || '';
     const sample = (wins, n) => n ? `${esc(wins)} 胜 / ${esc(n)} 笔` : '暂无';
     const band = w.strength >= 70 ? '强' : w.strength >= 40 ? '中' : '弱';
-    const target = !w.held && w.rank !== 0 && w.weight_bp != null;
+    const target = !w.held && w.rank !== 0 && w.weight_bp != null && !(single && blocked);
     const budget = blocked || (w.budget == null ? '—' :
       `<b>¥ ${yuan(w.budget)}</b><small>占权益 ${shareOf(w.budget, d.equity)}</small>`);
     const price = w.last ? px(w.last) : '—';
@@ -1478,7 +1495,10 @@
             ${x.limit_up ? '<span class="flag lu">涨停</span>' : ''}${x.limit_down ? '<span class="flag ld">跌停</span>' : ''}</td></tr>`).join('')
           || '<tr data-k="empty"><td colspan="9" class="empty">等待共享快照生成候选</td></tr>'}</tbody></table></div>`, 'd12')}
       ${panel('当日候选备案池', 'WATCHLIST · TODAY', '记录当日入选标的和命中次数，下一交易日清空' + (window.candidateChart ? ' · 点击任一行看日 K' : ''),
-        `${d.sizing?.cap_bp != null ? `<div class="sizing-note" data-k="hero">
+        `${d.strategy_key === 'full_board' ? `<div class="sizing-note" data-k="hero">
+          <b>单票全仓</b>　空仓时只买当轮第一顺位，预算为全部可用现金，含费按整手买入。持仓期间其他候选仅备案。
+          表格按最近入选时的强度排序，顺位来自入选当轮。强度和胜率仅供复盘，历史候选的预算不能相加。</div>`
+          : d.sizing?.cap_bp != null ? `<div class="sizing-note" data-k="hero">
           <b>单票上限 ${bpv(d.sizing.cap_bp)}</b>　按最近一次入选的信号强度排序，顺位取自当轮有卖一的候选。同档只统计其他标的。
           目标仓位条以单票上限为满格。预算逐只按扣除预留后的可用资金估算，不能相加。实际成交按整手取整并计入费用。</div>` : ''}
         <div class="table-scroll" tabindex="0" aria-label="当日候选备案池" data-k="scroll" style="max-height:460px"><table class="cand-table watch-table" data-k="watch-table"><thead><tr>

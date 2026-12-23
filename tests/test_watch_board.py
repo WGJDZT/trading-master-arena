@@ -234,6 +234,47 @@ class WatchBoardTests(unittest.TestCase):
         self.assertIn("名额", no_room["note"])
         self.assertTrue(store.verify(full.db))
 
+    def test_full_board_keeps_single_holding_as_watch_target(self):
+        a = self.agent("qpair")
+        self.frame(self.quote(self.a), self.quote(self.b, 10750))
+        first = self.board.get("qpair")
+        self.assertEqual(first["name"], "全仓打板")
+        self.assertEqual(first["entry"]["stage"], "买入待核")
+        self.assertEqual(first["entry"]["quote"]["code"], self.a)
+        self.tick(a)
+        done = self.board.get("qpair")
+        self.assertEqual(done["entry"]["stage"], "成交")
+        self.assertEqual(list(a.account.positions), [self.a])
+        self.frame(self.quote(self.a), self.quote(self.b, 10900))
+        for decided in (False, True):
+            if decided:
+                self.tick(a)
+            row = self.board.get("qpair")
+            self.assertIsNone(row["entry"])
+            self.assertEqual(row["next_at"], 0)
+            self.assertEqual([r["code"] for r in row["exits"]], [self.a])
+            self.assertIn("T+1", row["exits"][0]["condition"])
+            self.assertEqual(a.account.seq, 1)
+        self.now = self.now.replace(hour=12)
+        row = self.board.get("qpair")
+        self.assertIsNone(row["entry"])
+        self.assertEqual(row["next_at"], 0)
+        self.assertEqual(row["exits"][0]["side"], "观察")
+        self.assertFalse(row["exits"][0]["quote"]["fresh"])
+
+    def test_full_board_sell_hint_follows_holding_until_liquidation(self):
+        a = self.agent("qpair")
+        self.buy(a, self.a, self.now - timedelta(days=3))
+        self.frame(self.quote(self.a, 9300, low=9200), self.quote(self.b))
+        row = self.board.get("qpair")
+        self.assertIsNone(row["entry"])
+        self.assertEqual([r["code"] for r in row["exits"]], [self.a])
+        self.assertEqual(row["exits"][0]["side"], "卖出")
+        self.tick(a)
+        self.assertFalse(a.account.positions)
+        self.frame(self.quote(self.b))
+        self.assertEqual(self.board.get("qpair")["entry"]["stage"], "买入待核")
+
     def test_same_frame_actual_first_overrides_reselection_then_expires(self):
         a = self.agent("dragon")
         self.frame(self.quote(self.a), self.quote(self.b, 10750))

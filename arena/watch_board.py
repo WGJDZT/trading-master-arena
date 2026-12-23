@@ -61,6 +61,9 @@ def _select(ctx, key, rows, cooldown, history, trend, mode, schedule, due):
     """同帧实际首选优先于事后模拟。未成交、备案和预选永不合并为成交。"""
     first = next((r for r in rows if r["entry"]), None)
     active, upcoming, end = schedule
+    # 只有一个仓位时跟随持股，另一个候选不能抢走盯盘目标。成交当帧仍须显示回执。
+    if key == "full_board" and ctx.account.positions and not (first and first["outcome"] == "成交"):
+        return None, "已持有一只，清仓后再开仓"
     if first:
         code = first["code"]
         q = ctx.quotes.get(code)
@@ -205,6 +208,17 @@ class WatchBoard:
                 if hint:
                     data["exits"].append(dict(hint, quote=quote_dict(mine[held], now)))
             data["exits"].sort(key=lambda r: (-r["priority"], r["at"] or float("inf")))
+        if key == "full_board" and account.positions:
+            data["next_at"] = 0
+            if mode != "live":
+                # 竞价和休市只跟踪已有持股，不发布可执行卖点。
+                held = next(iter(account.positions))
+                quote = quote_dict(ctx.fresh(held), now)
+                if quote:
+                    if mode == "history":
+                        quote["fresh"] = False
+                    data["exits"].append(dict(code=held, side="观察", price=0, at=0,
+                                              condition="持仓跟踪", priority=0, quote=quote))
         # 仅估算下一次个体唤醒时间。策略和行情可能同时变化，不能承诺成交。
         left = max(1, min(TICK_SECONDS, round(TICK_SECONDS - (time.monotonic() - agent.last_cycle_at))))
         due = int(now.timestamp()) + left

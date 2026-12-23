@@ -17,7 +17,7 @@ from .config import (BARS_COVERAGE, FOCUS_TOP, HEARTBEAT_SECONDS, INITIAL_CENTS,
                      LIMIT_BP, MAX_POSITIONS, STOCK_POOL, TICK_SECONDS, URL)
 from .strategies import describe, param_label
 
-VERSION = "1.22"
+VERSION = "1.23"
 REFRESH_MS = 4.0               # 上位机巡检间隔（秒），与 web/app.js 保持一致
 
 # 排名行只需要这些字段。v1.2 把 4 份「完整个体快照」塞进 rankings，
@@ -434,7 +434,7 @@ class Master:
                     pool=u.get("count", len(STOCK_POOL)), etf=len(universe.ETF_POOL),
                     limit_bp=LIMIT_BP, initial_cents=INITIAL_CENTS,
                     max_positions=MAX_POSITIONS,
-                    auto=True, policy="模拟仓 · 按历史胜率分配新仓 · 主板 T+1 和 ETF T+0",
+                    auto=True, policy="模拟仓 · 按各自策略分配新仓 · 主板 T+1 和 ETF T+0",
                     universe=u, quotes=q, databank=self._db_status(),
                     cadence=dict(quote=q.get("interval"), quote_trade=q.get("interval_trade"),
                                  quote_pre=q.get("interval_pre"), quote_idle=q.get("interval_idle"),

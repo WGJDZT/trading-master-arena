@@ -11,8 +11,8 @@ const sandbox = vm.createContext({document,window,location,setInterval(){}});
 const app = read('../web/app.js'), init = app.lastIndexOf('  applyRoute();');
 assert(init > 0);
 vm.runInContext(app.slice(0,init) +
-  'window.ui={sizingPanel,tabSelection,heroKpis,positionsHtml,watchRow,patchDeep};})();', sandbox);
-const {sizingPanel,tabSelection,heroKpis,positionsHtml,watchRow,patchDeep} = window.ui;
+  'window.ui={sizingPanel,tabRules,tabSelection,heroKpis,positionsHtml,watchRow,patchDeep};})();', sandbox);
+const {sizingPanel,tabRules,tabSelection,heroKpis,positionsHtml,watchRow,patchDeep} = window.ui;
 const sizing = {held:3, limit:10, room:7, cash_floor:0, reserve_bp:0, cover:0, available:12000000,
   trades:8, wins:4, rate_bp:5000, cap_bp:3000, strength:50, rank:1, budget:4560000};
 const d = {strategy_key:'dragon_board', equity:20000000, cash:12000000, positions:3, sizing};
@@ -59,6 +59,29 @@ for (const info of ['data-candidate="600001" data-group="watch"', '¥ 51,840.00'
 const older = tabSelection({...d,sizing:{trades:0},watchlist:{top:[{code:'000001',score:9}]}});
 assert(!older.includes('9 分'));
 assert.doesNotMatch(older+selection+sizingPanel({...d,equity:0}),/undefined|NaN|Infinity|<信号>/);
+const single = {id:'qpair',strategy_key:'full_board',cash:12345678,equity:12345678,positions:0,
+  params:{min_pct:750,max_pct:980,stop_bp:-500,max_hold_days:1},
+  sizing:{...sizing,held:0,limit:1,room:1,cap_bp:10000,available:12345678,budget:12345678}};
+const rules = tabRules(single);
+for (const info of ['全仓打板','单票全仓','7.5% 至 9.8%','涨幅上限','首次强度复核日','-5%',
+  '一次卖出全部可卖股数','全仓买入预算','123,456.78','100%','持有 0 / 1 只','每手 100 股']) {
+  assert(rules.includes(info),info);
+}
+assert.doesNotMatch(rules,/980%|配对回归|逐只按信号|增配|胜率只影响金额|平方根|首选预算示例|回补|undefined|NaN/);
+const allIn = {...row,weight_bp:10000,budget:single.cash};
+assert.match(tabSelection({...single,watchlist:{top:[allIn]}}),/单票全仓[\s\S]*123,456\.78[\s\S]*100\.00%/);
+const occupied = {...single,cash:12345,positions:1,sizing:{...single.sizing,held:1,room:0,available:12345,budget:0}};
+assert.match(sizingPanel(occupied),/清仓前不加仓[\s\S]*全仓买入预算[\s\S]*¥ 0\.00/);
+for (const blocked of [watchRow(single,{...allIn,rank:2}),watchRow(occupied,allIn)]) {
+  assert.match(blocked,/仅备案/);
+  assert.doesNotMatch(blocked,/123,456\.78|watch-weight/);
+}
+assert.match(watchRow(occupied,{...allIn,held:true}),/已持仓/);
+assert.match(watchRow(single,{...allIn,rank:0}),/无卖一/);
+const sale = sellable => positionsHtml({...occupied,positions_detail:[{...holding.positions_detail[0],sellable}]});
+assert.match(sale(false),/T\+1 锁定/);
+assert.match(sale(true),/可整仓卖出/);
+assert.match(tabRules({...d,params:{max_pct:1005}}),/龙头打板[\s\S]*10\.05%[\s\S]*平方根/);
 const box = new El(), find = k => walkTree(box, n => n.getAttribute('data-k') === k);
 patchDeep(box,selection);
 const current = find(row.code);
@@ -66,4 +89,4 @@ assert(current);
 patchDeep(box,tabSelection({...d,watchlist:{top:[{...row,rank:0}]}}));
 assert(find(row.code) === current);
 assert.match(find(row.code).innerHTML,/无卖一/);
-console.log('PASS · 仓位占用、现金预留、同档胜负、信号强度、预算截断、无卖一与增量刷新');
+console.log('PASS · 仓位占用、现金预留、同档胜负、信号强度、预算截断、单票全仓、无卖一与增量刷新');

@@ -11,6 +11,7 @@ WINDOW = 50
 # 上限不代表目标仓位。只有已通过策略筛选且可成交的信号才有实际投入。
 PROFILES = {
     "dragon_board":      (600, 3000,    0),
+    "full_board":       (10000, 10000,  0),
     "momentum_break":    (300, 2400,  500),
     "limit_down_bounce": (300, 2400,  500),
     "gap_momentum":      (300, 2300,  500),
@@ -74,7 +75,10 @@ def plan(history: dict, equity: int, cash: int, held: int, *,
 
     trend = trend or strategy == "trend_t"
     minimum, cap, reserve_bp = PROFILES.get("trend_t" if trend else strategy, (250, 2000, 800))
+    # 全仓打板的基础比例和上限都为 100%，强度、胜率和顺位仅供复盘。
     limit = min(MAX_POSITIONS, 6) if trend else MAX_POSITIONS
+    if strategy == "full_board":
+        limit = 1
     room = max(0, limit - held)
     # 胜率为 50% 时不改变信号强度带来的增量。低胜率不再同时削减仓数。
     # 只比较同批合格信号，上一批持仓数量不参与单笔权重的计算。

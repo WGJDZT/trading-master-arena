@@ -11,7 +11,7 @@ from .strategies.low_dig import LowDig
 from .strategies.quant_holding import DailyReview, WINDOWS
 from .strategies.stock_horizon import prior_closes, short_exit, swing_exit
 
-_SHORT = dict(dragon_board="dragon", tail_overnight="tail", momentum_break="break",
+_SHORT = dict(dragon_board="dragon", full_board="dragon", tail_overnight="tail", momentum_break="break",
               gap_momentum="gap", limit_down_bounce="reverse")
 
 
@@ -121,6 +121,8 @@ def projection(strategy_key: str, ctx: Context, *, trend=None, low_other="",
             return observe("跌停封板，等待开板")
         reason = short_exit(kind, age, ctx.m, q, cost, pos.peak, p)
         if reason:
+            if strategy_key == "full_board":
+                reason = f"全部卖出 {pos.qty} 股 · {reason}"
             return hint(reason, triggered=True)
         label, at = _review_time(kind, ctx, age)
         if kind == "dragon":
