@@ -13,6 +13,7 @@ from . import clock, config, replays, reporting, store
 from .greedy_book import INITIAL, commit, restore
 from .greedy_exit import exit_signal
 from .greedy_rank import rank_today, temperature
+from .greedy_samples import Samples
 
 log = logging.getLogger("greedy")
 
@@ -33,6 +34,7 @@ class Simulation:
         self.processed = None
         self.last_save = None
         self.view = None
+        self.candidates = None
         self.skipped = set()
         self.checked_sale = None
 
@@ -43,7 +45,7 @@ class Simulation:
         cached = self.histories.get(key)
         if cached and cached[0] is agent and cached[1] == seq:
             return cached[3]
-        reader = cached[2] if cached and cached[0] is agent else reporting.Reader()
+        reader = cached[2] if cached and cached[0] is agent else reporting.Reader(track_payoffs=True)
         with closing(store.connect(agent.db_path, read_only=True)) as db:
             db.execute("PRAGMA busy_timeout=100")
             db.execute("BEGIN")
@@ -147,6 +149,7 @@ class Simulation:
         principal = account.cash
         why = (f"{pick['agent']} · 选股强度 {pick['strength']}/100 · 市场温度 {pick['temperature']}%"
                f" · 综合分 {pick['score']} · 预估胜率 {pick['rate_bp']/100:.2f}%"
+               f" · 预计持有 {pick['expected_days']:.2f} 个交易日 · 日均净期望 {pick['daily_bp']/100:+.3f}%"
                f" · 参考 {pick['trades']} 轮 · {pick['reason']}")
         fill = account.buy(now, frame[pick["code"]], why, "贪心算法", budget=principal)
         if fill:
@@ -168,6 +171,10 @@ class Simulation:
                             value=equity-account.cash, unrealized=equity-entry["principal"],
                             holding_days=age, strength=pick["strength"], score=pick["score"],
                             rate_bp=pick["rate_bp"], temperature=pick["temperature"])
+            for field in ("raw_rate_bp", "upside_bp", "downside_bp", "expected_bp",
+                          "expected_days", "daily_bp"):
+                if field in pick:
+                    position[field] = pick[field]
         pulse = info["pulse"] or dict(temperature=None, advancers=0, decliners=0,
                                       eligible=0, ranked=[], quote_ts=None)
         return dict(initial=INITIAL, cash=account.cash, value=equity-account.cash,
@@ -200,6 +207,7 @@ class Simulation:
         if signal:
             info["pending"] = signal
         fill = None
+        ranked = None
         status, reason = phase, "盘中按当日选股评分和市场温度滚动比较"
         if session:
             fresh = {c: q for c, q in frame.items() if q.kind == "stock" and q.valid(now)
@@ -252,12 +260,21 @@ class Simulation:
                 self.closed += 1
                 self.wins += fill.pnl > 0
         self.view = self._snapshot(now, status, reason)
+        self.candidates = ranked
         self.processed = key
         return self.view
 
 
 def keeper(shutdown, master):
     """单写线程。网页读取已发布快照，页面关闭不影响模拟。"""
+    samples = Samples(config.DATA / "greedy_samples")
+    try:
+        _run(shutdown, master, samples)
+    finally:
+        samples.close()
+
+
+def _run(shutdown, master, samples):
     while not shutdown.is_set():
         try:
             with closing(store.connect(config.DATA / "greedy.sqlite3")) as db:
@@ -268,6 +285,8 @@ def keeper(shutdown, master):
                     view = sim.tick(now, is_day, master.quote_cache.published_frame(), master.agents)
                     if view is not None:
                         master.greedy = view
+                        if sim.candidates is not None:
+                            samples.offer(view, sim.candidates)
                     shutdown.wait(.5 if is_day and clock.session(clock.minute(now)) else 2)
         except Exception:
             log.exception("greedy simulation unavailable")

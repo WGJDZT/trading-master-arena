@@ -1,4 +1,5 @@
 """主体模拟的滚动选股、整笔入账和恢复。只用临时库和合成行情。"""
+import gzip
 import json
 import sqlite3
 import tempfile
@@ -92,7 +93,11 @@ class SimulationTests(unittest.TestCase):
                 self.assertEqual(store.load(db), self.a.account)
                 self.assertFalse(db.execute("SELECT 1 FROM fills").fetchone())
 
+    @patch("arena.greedy_rank.CALIBRATION",
+           dict(intercept=0., slope=1., offsets={}, typical=[400., 400., 3.],
+                profiles={}, amount_prior=16, days_prior=12))
     def test_temperature_and_late_arrival_change_winner(self):
+        # 让两策略的先验收益、持有时间和校准系数相同，单独验证市场温度。
         other = self.source("b", "dragon_board")
         q = quote(self.start, 10100, "600020")
         self.a.selection_frame = 1
@@ -105,6 +110,63 @@ class SimulationTests(unittest.TestCase):
         self.assertEqual(view["position"]["agent"], other.spec.name)
         self.assertEqual(view["eligible"], 2)
         self.assertEqual(view["position"]["code"], view["ranked"][0]["code"])
+
+    def test_frozen_forecast_selects_best_daily_return(self):
+        other = self.source("b", "dragon_board")
+        q = quote(self.start, 10100, "600020")
+        self.pick(other, q)
+        view = self.run_frame(self.start, self.q, q, quote(self.start, 10200, "600030"),
+                              agents=[self.a, other])
+        self.assertEqual(len(view["ranked"]), 2)
+        first, second = view["ranked"]
+        for row in (first, second):
+            p = row["rate_bp"] / 10000
+            self.assertAlmostEqual(row["daily_bp"],
+                                   (row["upside_bp"] * p - row["downside_bp"] * (1-p))
+                                   / row["expected_days"], delta=.00011)
+        self.assertGreaterEqual(first["daily_bp"], second["daily_bp"])
+        self.assertEqual(view["position"]["code"], first["code"])
+        self.assertEqual(view["position"]["agent"], first["agent"])
+
+    def test_samples_are_independent_and_include_forecast_without_account_data(self):
+        folder = config.DATA / "observations"
+        samples = greedy.Samples(folder)
+        view = self.run_frame(self.start, self.q)
+        ranked = self.sim.candidates
+        self.assertEqual(view["position"]["daily_bp"], ranked[0]["daily_bp"])
+        before = self.db.total_changes
+        for _ in range(2):
+            samples.offer(view, ranked)
+        samples.offer(view, [])
+        samples.offer(dict(view, ts=view["ts"]+60), [])
+        samples.close()
+        self.assertFalse(samples.thread.is_alive())
+        with gzip.open(folder / (self.today + ".jsonl.gz"), "rt", encoding="utf8") as f:
+            rows = [json.loads(s) for s in f]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0]["fill"]["side"], "买入")
+        self.assertNotIn("fill", rows[1])
+        self.assertNotIn("cash", rows[0])
+        self.assertNotIn("reason", rows[0]["ranked"][0])
+        for field in ("raw_rate_bp", "rate_bp", "expected_days", "daily_bp"):
+            self.assertEqual(rows[0]["ranked"][0][field], ranked[0][field])
+        self.assertEqual(before, self.db.total_changes)
+        later = self.start.replace(hour=12)
+        self.run_frame(later, quote(later), version=2)
+        self.assertIsNone(self.sim.candidates)
+
+    def test_sample_write_failure_does_not_interrupt_simulation(self):
+        path = config.DATA / "occupied"
+        path.write_text("sample", encoding="utf8")
+        samples = greedy.Samples(path)
+        view = self.run_frame(self.start, self.q)
+        with self.assertLogs("greedy.samples", level="ERROR"):
+            samples.offer(view, self.sim.candidates)
+            samples.close()
+        later = self.start + timedelta(minutes=1)
+        next_view = self.run_frame(later, quote(later, 10200), version=2)
+        self.assertGreater(next_view["equity"], view["equity"])
+        self.assertEqual(next_view["fills"], view["fills"])
 
     def test_wait_for_real_stock_session_and_recompute_selection(self):
         for i, now in enumerate((self.start.replace(hour=9, minute=20),

@@ -3,10 +3,29 @@ from __future__ import annotations
 
 from collections import Counter, deque
 from dataclasses import dataclass, replace
+from datetime import date, timedelta
 
 from .config import INITIAL_CENTS
 from . import sizing
 
+
+def _payoff_days(first: str, last: str, calendar: dict) -> int:
+    """不计开仓日，计入实际清仓日。无休市记录的日期按周一至周五估算。"""
+    from .replays import is_workday
+
+    try:
+        start, end = date.fromisoformat(first), date.fromisoformat(last)
+    except (ValueError, TypeError):
+        return 0
+    if end < start:
+        return 0
+    days = 1
+    for offset in range(1, (end - start).days):
+        day = start + timedelta(days=offset)
+        if day not in calendar:
+            calendar[day] = is_workday(day)
+        days += calendar[day]
+    return days
 
 
 @dataclass
@@ -19,17 +38,25 @@ class _Holding:
     volume: int = 0
     realized: int = 0
     entry_band: str = ""
+    invested: int = 0       # 贪心模拟专用，整轮累计买入金额及买入费用（分）
+    entry_day: str = ""
 
 
 class _Executions:
     """按成交 ID 从空仓到清仓算一笔完整交易。加仓和分批卖出不重复计胜负。"""
 
     def __init__(self, db, limit: int | None = 60, *, previous: _Executions | None = None,
-                 trip_limit: int | None = 20):
+                 trip_limit: int | None = 20, track_payoffs: bool = False):
         # 流水只追加。复制上一份状态后再重放新增记录，不修改并发读取中的旧快照。
         self.fills = deque(previous.fills if previous else (), maxlen=limit)
         self.trips = deque(previous.trips if previous else (), maxlen=trip_limit)
         self.samples = deque(previous.samples if previous else (), maxlen=sizing.WINDOW)
+        # 同一增量快照沿用初次读取时的统计口径。普通个体无需维护收益率窗口。
+        if previous is not None:
+            track_payoffs = previous.payoffs is not None
+        self.payoffs = (deque(previous.payoffs if previous else (), maxlen=sizing.WINDOW)
+                        if track_payoffs else None)
+        calendar = {} if track_payoffs else None
         self.wins = previous.wins.copy() if previous else Counter()
         self.losses = previous.losses.copy() if previous else Counter()
         self.counts = previous.counts.copy() if previous else Counter()
@@ -58,6 +85,8 @@ class _Executions:
             if f["side"] == "买入":
                 p = positions.setdefault(code, _Holding(f["ts"]))
                 if not p.qty:
+                    if self.payoffs is not None:
+                        p.entry_day = f["day"]
                     # 仅新开仓附带强度。做 T 回补不能替换最初的入场特征。
                     score = (f.get("reason") or "").rpartition(" · 开仓强度 ")[2].partition("/100")[0]
                     if score.isdecimal() and len(score) <= 3 and int(score) <= 100:
@@ -66,6 +95,8 @@ class _Executions:
                 p.volume += qty
                 p.basis += f["amount"] + fees
                 p.bought += f["amount"]
+                if self.payoffs is not None:
+                    p.invested += f["amount"] + fees
                 continue
             p = positions.get(code)
             if not p or qty > p.qty:
@@ -82,6 +113,11 @@ class _Executions:
                 positions.pop(code)
                 (self.wins if p.realized > 0 else self.losses)[f["day"]] += 1
                 self.samples.append((code, p.realized > 0, p.entry_band))
+                if self.payoffs is not None:
+                    # 净盈亏已扣除双边费用。投入或日期无效时只占窗口位置，不补造回报。
+                    days = _payoff_days(p.entry_day, f["day"], calendar)
+                    self.payoffs.append((code, p.entry_band, p.realized * 10000 / p.invested, days)
+                                        if days and p.invested > 0 and p.bought > 0 else None)
                 trip = dict(
                     id=f["id"], code=code, name=f["name"], entry=p.entry, exit=f["ts"],
                     qty=p.volume, buy=round(p.bought * 10 / p.volume),
@@ -91,7 +127,10 @@ class _Executions:
 
     def sizing_history(self) -> dict:
         """个体最近 50 次完整平仓内分标的统计。持平计入样本，不计胜。"""
-        return sizing.summarize(self.samples)
+        result = sizing.summarize(self.samples)
+        if self.payoffs is not None:
+            result["payoffs"] = tuple(row for row in self.payoffs if row is not None)
+        return result
 
 
 def history(db, *, cache=None, seq=None):
@@ -218,7 +257,8 @@ def _past_drawdowns(db, closed):
 class Reader:
     """每个个体一份缓存。仅存普通值，不跨线程保存连接或游标。"""
 
-    def __init__(self):
+    def __init__(self, *, track_payoffs: bool = False):
+        self._track_payoffs = track_payoffs
         self._executions = None
         self._past = (None, None)
 
@@ -229,7 +269,7 @@ class Reader:
             return trades
         if seq is None or (trades is not None and seq < trades.last_id):
             trades = None
-        trades = _Executions(db, previous=trades)
+        trades = _Executions(db, previous=trades, track_payoffs=self._track_payoffs)
         self._executions = trades
         return trades
 

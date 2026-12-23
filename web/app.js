@@ -442,6 +442,17 @@
   const greedyNum = (n, format = String) => Number.isFinite(n) ? format(n) : '—';
   const greedyHeat = t => greedyNum(t, n => Number(n.toFixed(2)) + '%');
   const greedyStock = s => `<b>${esc(s.name)}</b> <small>${esc(s.code)}</small>`;
+  const greedyReturn = v => greedyNum(v, n => (n > 0 ? '+' : '') +
+    (n / 100).toFixed(n && Math.abs(n) < .1 ? 6 : 3) + '%');
+  const greedyDays = v => greedyNum(v, n => n.toFixed(2) + ' 个交易日');
+  function greedyPick(g) {
+    const top = g.ranked?.[0];
+    if (!Number.isFinite(top?.daily_bp)) return '';
+    return `<span class="greedy-pick"><span>${g.position ? '观察首位' : '本轮首选'} ${greedyStock(top)}</span>
+      <span>${esc(top.agent)} 推荐</span><span>日均期望 <b>${greedyReturn(top.daily_bp)}</b></span>
+      <span>预计持有 ${greedyDays(top.expected_days)}</span>
+      <span>校准胜率 ${greedyNum(top.rate_bp, bp)}</span></span>`;
+  }
   function greedy(g) {
     const panel = $('#panel-greedy');
     if (!panel) return;
@@ -461,7 +472,7 @@
         <b class="${change ? cls(value) : ''}">${greedyNum(value, change ? signed : yuan)}</b></div>`));
     patch($('#greedyState'), `<b>${esc(g.status || '等待更新')}</b>
       ${g.position ? `<span>持有 ${greedyStock(g.position)}</span>` : ''}
-      <span>${esc(g.reason)}</span>`);
+      <span>${esc(g.reason)}</span>${greedyPick(g)}`);
     if ($('#greedyDetails').open) greedyDetails(g);
   }
 
@@ -477,20 +488,30 @@
         ${p.holding_days > 0 ? ' · 持仓第 ' + esc(p.holding_days) + ' 个交易日' : ''}</span></div>
       <div>成本价 ${greedyNum(p.cost, px)} · 现价 ${greedyNum(p.last, px)} · 市值 ${greedyNum(p.value, yuan)} 元
         <b class="${cls(p.unrealized)}">浮动盈亏 ${greedyNum(p.unrealized, signed)} 元</b></div>
-      <div>买入时预估胜率 ${greedyNum(p.rate_bp, bp)} · 综合分 ${greedyNum(p.score)} · 入选强度 ${greedyNum(p.strength)} · 市场温度 ${greedyHeat(p.temperature)}</div>
+      <div>买入时${Number.isFinite(p.raw_rate_bp) ? '校准胜率' : '预估胜率'} ${greedyNum(p.rate_bp, bp)}${Number.isFinite(p.raw_rate_bp) ? '（原始 ' + bp(p.raw_rate_bp) + '）' : ''} · 综合分 ${greedyNum(p.score)} · 入选强度 ${greedyNum(p.strength)} · 市场温度 ${greedyHeat(p.temperature)}</div>
+      ${Number.isFinite(p.daily_bp) ? `<div>买入时日均期望 ${greedyReturn(p.daily_bp)} · 整轮期望 ${greedyReturn(p.expected_bp)} · 预计持有 ${greedyDays(p.expected_days)}
+        · 预计平均盈利幅度 ${greedyNum(p.upside_bp, bp)} · 预计平均亏损幅度 ${greedyNum(p.downside_bp, bp)}</div>` : ''}
     </div>` : p === null ? '<p>当前空仓，等待下一次买入机会。</p>' : '<p>等待持仓同步</p>');
 
     const ranked = g.ranked || [], trades = g.fills || [];
-    patchText($('#greedyCount'), `本轮可买 ${greedyNum(g.eligible)} 只 · 展示 ${ranked.length} 只` + (p ? ' · 持仓期间仅供观察' : ''));
+    const legacy = ranked.length && !Number.isFinite(ranked[0].daily_bp);
+    patchText($('#greedyCount'), `本轮可买 ${greedyNum(g.eligible)} 只 · 展示 ${ranked.length} 只`
+      + (p ? ' · 持仓期间仅供观察' : '') + (legacy ? ' · 旧版快照，保留原排序' : ''));
     patch($('#greedyRanked'), ranked.length ? ranked.map((r, i) => {
       const sample = r.trades > 0 ? `${greedyNum(r.wins)} 胜 / ${greedyNum(r.trades)} 轮` : '无样本 · 仅估计';
       const base = Number.isFinite(r.adjusted_bp) ? `<small>基准 ${bp(r.adjusted_bp)}</small>` : '';
       const seen = Number.isFinite(r.last_m) ? `<small>${mm(r.last_m)} 入选</small>` : '';
+      const calibrated = Number.isFinite(r.raw_rate_bp);
       return `<tr data-k="${esc(r.code)}">
-        <td>${i + 1} · ${greedyStock(r)}</td><td><b>${greedyNum(r.rate_bp, bp)}</b>${base}</td><td>${sample}</td>
-        <td>${greedyNum(r.score)}</td><td>${esc(r.agent)}${seen}</td><td>${greedyNum(r.strength)}</td>
-        <td>${r.rank > 0 ? greedyNum(r.rank) : '—'}</td><td>${greedyNum(r.last, px)}</td><td>${esc(r.reason)}</td></tr>`;
-    }) : '<tr><td class="empty" colspan="9">暂无入选股票</td></tr>');
+        <td>${i + 1} · ${greedyStock(r)}</td>
+        <td><b>${greedyReturn(r.daily_bp)}</b><small>整轮 ${greedyReturn(r.expected_bp)}</small></td>
+        <td>${greedyDays(r.expected_days)}</td>
+        <td>${calibrated ? '校准 ' : ''}${greedyNum(r.rate_bp, bp)}${calibrated ? `<small>原始 ${bp(r.raw_rate_bp)}</small>` : ''}</td>
+        <td>盈 ${greedyNum(r.upside_bp, bp)}<small>亏 ${greedyNum(r.downside_bp, bp)}</small></td>
+        <td>${esc(r.agent)}<small>顺位 ${r.rank > 0 ? greedyNum(r.rank) : '—'}</small></td>
+        <td>${sample}${base}</td><td>${greedyNum(r.score)}<small>强度 ${greedyNum(r.strength)}</small></td>
+        <td>${greedyNum(r.last, px)}${seen}</td><td>${esc(r.reason)}</td></tr>`;
+    }) : '<tr><td class="empty" colspan="10">暂无入选股票</td></tr>');
     patch($('#greedyFills'), trades.length ? trades.map(f =>
       `<tr data-k="${esc(f.id)}"><td>${greedyStock(f)}</td>
         <td><span class="side ${f.side === '买入' ? 'buy' : 'sell'}">${esc(f.side)}</span></td>
