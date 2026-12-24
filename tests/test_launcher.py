@@ -1,5 +1,7 @@
 """只使用临时文件和模拟服务，不注册或启动计划任务。"""
+import json
 from pathlib import Path
+import runpy
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -73,17 +75,51 @@ class LaunchTests(unittest.TestCase):
         info = dict(revision=engine_revision(), refresh="new", visible=True)
         with patch.object(entry, "_health", return_value={"version": entry.VERSION}), \
              patch.object(entry, "_get", return_value=info) as get, \
-             patch.object(entry, "_start") as start, patch.object(entry.webbrowser, "open") as show:
+             patch.object(entry, "_start") as start, patch("webbrowser.open") as show:
             entry.launch()
             get.assert_any_call(entry.STATE, check=True)
             start.assert_not_called()
             show.assert_not_called()
             info["visible"] = False
             entry.launch()
-            show.assert_called_once_with(entry.URL)
+            show.assert_not_called()
+            start.assert_not_called()
         self.assertFalse((self.root / "stop.request").exists())
 
-    def test_upgrade_waits_for_original_lock_and_opens_new_view(self):
+    def test_only_exact_launcher_update_reuses_engine(self):
+        path = self.root / "launcher-update.json"
+        self.assertFalse(entry._same_engine("old", "new"))
+        path.write_text("invalid")
+        self.assertFalse(entry._same_engine("old", "new"))
+        path.write_text(json.dumps({"running": "old", "installed": "new"}))
+        self.assertTrue(entry._same_engine("old", "new"))
+        self.assertFalse(entry._same_engine("old", "another"))
+        self.assertFalse(entry._same_engine("another", "new"))
+        self.assertFalse(entry._same_engine(None, "new"))
+
+    def test_cold_start_does_not_open_browser(self):
+        state = dict(revision=engine_revision(), refresh="new", visible=False)
+        with patch.object(entry, "_health", side_effect=[None, {"version": entry.VERSION}]), \
+             patch.object(entry, "_get", return_value=state), \
+             patch.object(entry, "scheduled_python", return_value=None), \
+             patch.object(entry, "_preflight"), patch.object(entry, "_start") as run, \
+             patch("webbrowser.open") as show:
+            entry.launch()
+            run.assert_called_once()
+            show.assert_not_called()
+
+    def test_silent_entry_writes_failures_to_local_log(self):
+        name = "启动股市基咪斗.pyw"
+        target = self.root / name
+        target.write_bytes((entry.ROOT / name).read_bytes())
+        main = runpy.run_path(str(target))["main"]
+        with patch.object(entry, "launch", side_effect=RuntimeError("sample failure")), \
+             patch("webbrowser.open") as show:
+            self.assertEqual(main(), 1)
+            show.assert_not_called()
+        self.assertIn("sample failure", (self.root / "data/launcher.log").read_text(encoding="utf8"))
+
+    def test_upgrade_waits_for_original_lock_without_opening_a_window(self):
         state = dict(revision=engine_revision(), refresh="new", visible=False)
         def releasing():
             self.assertTrue((self.root / "stop.request").exists())
@@ -97,7 +133,7 @@ class LaunchTests(unittest.TestCase):
              patch.object(entry, "_preflight"), patch.object(entry, "_start", side_effect=start) as run, \
              patch.object(entry, "_running", side_effect=lambda: releasing() if
                           (self.root / "stop.request").exists() else True), \
-             patch.object(entry.webbrowser, "open") as show:
+             patch("webbrowser.open") as show:
             entry.launch()
             run.assert_called_once()
-            show.assert_called_once_with(entry.URL)
+            show.assert_not_called()

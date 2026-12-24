@@ -8,11 +8,10 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-import webbrowser
 from xml.etree import ElementTree
 
 from app import instance_lock
-from .config import DATA, HOST, PORT, ROOT, URL
+from .config import DATA, HOST, PORT, ROOT
 from .launch_state import engine_revision
 from .master import VERSION
 
@@ -129,13 +128,18 @@ def _start(pythonw, scheduled):
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def _page_acknowledged():
-    deadline = time.monotonic() + 4
-    while time.monotonic() < deadline:
-        if _get(STATE).get("visible"):
-            return True
-        time.sleep(0.3)
-    return False
+def _same_engine(running, installed):
+    if running == installed:
+        return True
+    # v1.30 的服务指纹包含启动器本身。仅当发布时已核实只有启动器
+    # 变化，且运行中和磁盘上的两份指纹都匹配时，允许继续复用原引擎。
+    if not running:
+        return False
+    try:
+        pair = json.loads((DATA / "launcher-update.json").read_bytes())
+        return pair == {"running": running, "installed": installed}
+    except (OSError, ValueError):
+        return False
 
 
 def launch():
@@ -148,7 +152,7 @@ def launch():
         if not current and _running():
             current = _wait(_health, 60, "已有后台尚未响应，未重复启动。")
         state = _get(STATE) if current else {}
-        if (not current or current["version"] != VERSION or state.get("revision") != revision):
+        if not current or current["version"] != VERSION or not _same_engine(state.get("revision"), revision):
             task_python = scheduled_python()
             pythonw = task_python or Path(sys.executable).with_name("pythonw.exe")
             _preflight(pythonw, revision)
@@ -162,11 +166,6 @@ def launch():
             active = _get(STATE)
             if health["version"] != VERSION or active.get("revision") != revision:
                 raise RuntimeError("运行中的版本与本目录不一致，请确认更新已完成。")
-            if active.get("visible"):
-                return
         else:
-            state = _get(STATE, check=True)
-        if state.get("visible") and _page_acknowledged():
-            return
-        if not webbrowser.open(URL):
-            raise RuntimeError(f"后台已启动，请在浏览器中打开 {URL}")
+            # 已打开的看板自行检测变化。没有打开看板时也保持静默。
+            _get(STATE, check=True)
