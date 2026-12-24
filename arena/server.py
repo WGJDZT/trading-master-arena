@@ -51,6 +51,7 @@ def stable_json(obj) -> bytes:
 from . import trade_points, watch_launch
 from .watch_board import WatchBoard
 from .dashboard import Dashboard
+from .launch_state import LaunchState
 from .review_pages import ReviewPages
 from .config import HOST, PORT, WEB
 from .master import Master, VERSION
@@ -87,6 +88,7 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, master: Master, port: int = PORT):
         self.master = master
+        self.launch = LaunchState()
         self.watch = WatchBoard(master)
         self.review_pages = ReviewPages(master)
         self.timings = deque(maxlen=256)
@@ -259,9 +261,17 @@ class Handler(BaseHTTPRequestHandler):
             if path in FILES:
                 name, mime = FILES[path]
                 f = WEB / name
-                return self.payload(f.read_bytes() if f.exists() else b"", mime,
-                                    conditional=False, status=200 if f.exists() else 404)
+                if not f.exists():
+                    return self.reply(b"", mime, 404)
+                content = f.read_bytes()
+                if path == "/":
+                    content = self.server.launch.html(content)
+                return self.payload(content, mime, conditional=False)
             m = self.server.master
+            if path == "/api/launch-state":
+                return self._json(self.server.launch.status(
+                    page=q.get("page") == ["1"],
+                    check=self.headers.get("X-Arena-Launcher") == "check"))
             if path == "/health":
                 return self._json(m.health())
             if path == "/api/status":
@@ -391,7 +401,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(dict(error="read_failed"), 500)
         finally:
             seconds = time.monotonic() - started
-            if path.startswith("/api/") and path != "/api/timings" and hasattr(self.server, "timings_lock"):
+            if (path.startswith("/api/") and path not in {"/api/timings", "/api/launch-state"}
+                    and hasattr(self.server, "timings_lock")):
                 route = "/api/agent" if path.startswith("/api/agent/") else path[:70]
                 with self.server.timings_lock:
                     self.server.timings.append((route, round(seconds*1000, 1)))

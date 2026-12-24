@@ -2145,7 +2145,7 @@
     window.addEventListener('resize', fitCharts);
   }
 
-  // 圆环与时钟每秒一起更新一次，避免持续逐帧重绘。隐藏时暂停更新。
+  // 倒计时环与本地时钟。只读预览在此截断，不参与启动器应答和后台轮询。
   setInterval(() => {
     if (document.visibilityState === 'hidden') return;
     const remain = S.pollRequest ? 0 : Math.max(0, S.nextAt - Date.now());
@@ -2156,7 +2156,50 @@
       Math.floor((Date.now() - S.clockBase.at) / 1000)));
   }, 1000);
 
+  // 以当前 HTML 的标记为准，避免首次请求恰好跨过后台更新而漏掉刷新。
+  function watchLaunch() {
+    let baseline = document.documentElement.dataset.launch;
+    let pending, interval, reloading = false;
+    async function check() {
+      const visible = document.visibilityState === 'visible';
+      if (pending || reloading || (!visible && baseline)) return;
+      const req = pending = new AbortController();
+      const timer = setTimeout(() => req.abort(), 2500);
+      try {
+        const res = await fetch('/api/launch-state' + (visible ? '?page=1' : ''),
+          {cache: 'no-store', signal: req.signal});
+        // 旧后台已提供新版静态文件但尚无启动接口，首次切换成功时也要换页。
+        if (!baseline && !req.signal.aborted && res.status === 404) baseline = 'legacy';
+        if (!res.ok) return;
+        const {revision, refresh} = await res.json();
+        if (req.signal.aborted || typeof revision !== 'string' || !revision ||
+            typeof refresh !== 'string') return;
+        const mark = revision + ':' + refresh;
+        if (!baseline) baseline = mark;
+        if (baseline !== mark && document.visibilityState === 'visible') {
+          reloading = true;
+          location.reload();  // 保留当前个体及子页的 hash 路由
+        }
+      } catch {
+        // 后台切换期间保留页面和原标记，等下次成功响应。
+      } finally {
+        clearTimeout(timer);
+        if (pending === req) pending = null;
+      }
+    }
+    function syncVisibility() {
+      clearInterval(interval);
+      pending?.abort();
+      pending = null;
+      if (document.visibilityState === 'visible') interval = setInterval(check, 3000);
+      check();
+    }
+    document.addEventListener('visibilitychange', syncVisibility);
+    syncVisibility();
+  }
+
   applyRoute();
   refresh();
   setInterval(tickPoll, 500);
+  watchLaunch();
 })();
