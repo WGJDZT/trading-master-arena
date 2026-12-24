@@ -15,5 +15,5 @@ $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -Execution
 $settings.Priority = 5
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 Register-ScheduledTask -TaskName $taskName -Action $action -Settings $settings -Trigger $trigger `
-    -Principal $principal -Description 'Local simulation only. Trading Master dashboard on 127.0.0.1:8788.'
+    -Principal $principal -Description 'Local simulation dashboard on 127.0.0.1:8788.'
 Write-Output "Registered $taskName. Start with Start-ScheduledTask -TaskName $taskName"

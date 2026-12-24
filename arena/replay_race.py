@@ -78,7 +78,7 @@ def describe(data, stats, previous=None):
     end = data["end"]
     final = end == replays.CLOSE
     when = "收盘" if final else f"{end // 60:02d}:{end % 60:02d}"
-    text = [f"{data['day']} 交易大师模拟赛，截至{when}，共 {len(data['series'])} 个策略参赛。"]
+    text = [f"{data['day']} 股市基咪斗模拟赛，截至{when}，共 {len(data['series'])} 个策略参赛。"]
     champions = []
     if complete and rows:
         champions = [r for r in rows if r["rank"] == 1]

@@ -78,8 +78,8 @@ class Replay:
             d.line((0,y,W,y), fill=(8+int(5*t),15+int(22*t),29+int(25*t)))
         for i, h in enumerate((16, 29, 44)):
             d.rounded_rectangle((60+i*15,108-h,69+i*15,108), 4, fill=MINT)
-        label(d, 122, 85, "交易大师", 34, TEXT, "bold")
-        label(d, 296, 87, "策略竞技场", 27, SOFT)
+        label(d, 122, 85, "股市基咪斗", 34, TEXT, "bold")
+        label(d, 330, 87, "策略竞技场", 27, SOFT)
         label(d, 1008, 87, self.day.replace("-", " / "), 33, TEXT, "heavy", "rm")
         label(d, 57, 181, "资金竞速", 66, TEXT, "bold")
         final = self.end == 900

@@ -1,4 +1,4 @@
-"""交易大师 · 多主体策略竞技场 —— 主入口。
+"""股市基咪斗 · 多主体策略竞技场 —— 主入口。
 
 启动即自动运行：无需人为启停，随交易日历自动进入/退出交易时段。
 主体看板默认 http://127.0.0.1:8788/ 。
@@ -164,7 +164,7 @@ def supervise(master: Master, cache: QuoteCache, shutdown: threading.Event,
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="交易大师 · 多主体策略竞技场")
+    ap = argparse.ArgumentParser(description="股市基咪斗 · 多主体策略竞技场")
     ap.add_argument("--background", action="store_true", help="不开浏览器")
     ap.add_argument("--check", action="store_true", help="只读核对所有个体账本")
     ap.add_argument("--stop", action="store_true", help="通知本机引擎保存账本并正常退出")
@@ -190,7 +190,7 @@ def main() -> None:
     ensure_dirs()
     with instance_lock(DATA / "service.lock") as acquired:
         if not acquired:
-            print("交易大师已运行，跳过重复启动。")
+            print("股市基咪斗已运行，跳过重复启动。")
             return
         setup_logging()
         STOP_FILE.unlink(missing_ok=True)
@@ -291,9 +291,9 @@ def run(args) -> None:
         archive.start()
         threading.Thread(target=minute_history.keeper, args=(shutdown, agents),
                          name="minute-history", daemon=True).start()
-        logging.info("Trading master started at %s with %d agents (%d T+0)",
+        logging.info("股市基咪斗 started at %s with %d agents (%d T+0)",
                      URL, len(agents), sum(1 for a in agents if a.t0))
-        print(f"交易大师已启动：{URL}（{len(agents)} 个个体独立运行 · "
+        print(f"股市基咪斗已启动：{URL}（{len(agents)} 个个体独立运行 · "
               f"全市场 {u['count']} 只主板 + {u['etf']} 只 ETF）")
         if not args.background:
             webbrowser.open(URL)
@@ -320,7 +320,7 @@ def run(args) -> None:
                 if waiting:
                     logging.warning("waiting for agent shutdown: %s", ", ".join(waiting))
             server.shutdown()
-            logging.info("Trading master stopped")
+            logging.info("股市基咪斗 stopped")
 
 
 if __name__ == "__main__":

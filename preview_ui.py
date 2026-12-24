@@ -1,4 +1,4 @@
-"""交易大师独立 UI 预览。启动时一次性读取本机看板，随后仅从内存提供数据。"""
+"""股市基咪斗独立 UI 预览。启动时一次性读取本机看板，随后仅从内存提供数据。"""
 import csv
 import io
 import json
@@ -57,9 +57,9 @@ def add_ui(data, stamp):
         return (WEB / file).read_text(encoding="utf-8")
 
     local = datetime.fromtimestamp(stamp, timezone(timedelta(hours=8)))
-    html = source("index.html").replace("<title>交易大师 · ARENA CONTROL",
-        "<title>交易大师 · 只读预览").replace("<b>交易大师</b>",
-        '<b>交易大师 <span class="preview-label">只读预览</span></b>')
+    html = source("index.html").replace("<title>股市基咪斗 · ARENA CONTROL",
+        "<title>股市基咪斗 · 只读预览").replace("<b>股市基咪斗</b>",
+        '<b>股市基咪斗 <span class="preview-label">只读预览</span></b>')
     html = html.replace('>LIVE <b', '>快照 <b').replace('id="btnVerify" class="btn">账本核对',
         'id="btnVerify" class="btn" disabled>预览不执行账本核对')
     # 冻结的预览不请求正式版独立分时库。

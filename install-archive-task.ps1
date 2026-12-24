@@ -17,5 +17,5 @@ $triggers = @('15:10', '16:10') | ForEach-Object {
     New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At $_
 }
 Register-ScheduledTask -TaskName $taskName -Action $action -Settings $settings -Trigger $triggers `
-    -Principal $principal -Description 'Trading Master: archive 09:00-15:00 equity curves and videos locally for seven working days.'
+    -Principal $principal -Description 'Archive 09:00-15:00 equity curves and videos locally for seven working days.'
 Write-Output "Registered $taskName."

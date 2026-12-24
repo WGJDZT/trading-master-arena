@@ -1,4 +1,4 @@
-"""双击启动本机交易大师桌面盯盘。"""
+"""双击启动本机股市基咪斗桌面盯盘。"""
 import logging
 from logging.handlers import RotatingFileHandler
 import sys

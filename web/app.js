@@ -1,4 +1,4 @@
-/* 交易大师 · ARENA CONTROL v1.5
+/* 股市基咪斗 · ARENA CONTROL v1.5
    双视图巡检上位机：主体总览 ⇄ 单个体档案（hash 路由）
    主体轮询 /api/overview，个体页轮询 /api/status 和 /api/agent/<id>。
    上位机不调用任何会改变个体状态的接口——老板巡查，员工照常干活。

@@ -157,7 +157,7 @@ def load_board(key, pin):
 class Window:
     def __init__(self, root, agent=""):
         self.root = root
-        root.title("交易大师 · 桌面盯盘")
+        root.title("股市基咪斗 · 桌面盯盘")
         root.withdraw()
         root.overrideredirect(True)
         self.colors = DARK

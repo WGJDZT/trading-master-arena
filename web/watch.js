@@ -41,7 +41,7 @@
       start.disabled = agent.disabled = false;
       preview();
     } catch {
-      if (token === serial) message.textContent = '未连接正式版，请检查交易大师是否在线。';
+      if (token === serial) message.textContent = '未连接正式版，请检查股市基咪斗是否在线。';
     }
   });
   agent.addEventListener('change', preview);
