@@ -38,6 +38,7 @@ class TrendT(Strategy):
         super().__init__(params)
         self.params = {**self.default_params(), **self.params}
         self.t_open: dict[str, tuple[int, int]] = {}  # 成交价（厘）、尚待回补股数
+        self._sale_net: dict[str, tuple[int, int]] = {}  # 整笔卖出实收（分）、原减仓股数
         self._t_day = ""
         self._bought: dict[str, tuple[str, int]] = {}  # 合并持仓中当日买入的部分
 
@@ -45,6 +46,7 @@ class TrendT(Strategy):
         """当日未接回视作减仓，不能从昨日或重启前复活回补意向。"""
         if self._t_day != day or minute >= 900:
             self.t_open.clear()
+            self._sale_net.clear()
             self._t_day = day
 
     def on_fill(self, f: Fill) -> None:
@@ -54,8 +56,10 @@ class TrendT(Strategy):
         if f.side == "卖出":
             if (f.reason or "").startswith(_HIGH):
                 self.t_open[code] = (f.price, f.qty)
+                self._sale_net[code] = (f.amount - f.fee - f.stamp - f.impact, f.qty)
             else:
                 self.t_open.pop(code, None)
+                self._sale_net.pop(code, None)
             return
         if f.side != "买入":
             return
@@ -67,6 +71,40 @@ class TrendT(Strategy):
                 self.t_open[code] = (price, left - f.qty)
                 return
         self.t_open.pop(code, None)
+        self._sale_net.pop(code, None)
+
+    def cover_block(self, account, q, now, qty_limit: int, *, intent=False) -> str:
+        """回落按最新价判断，净价差按本次能买到的整手数和卖一价核算。"""
+        pending = self.t_open.get(q.code)
+        pos = account.positions.get(q.code)
+        day = now.date().isoformat()
+        if not pending or not pos or self._t_day != day or not pos.sellable(day):
+            return "无待回补持仓"
+        if not q.valid(now):
+            return "报价已过期或无效"
+        sold, remaining = pending
+        if q.last <= pos.cost * (10000 - self.params["stop_bp"]) // 10000:
+            return "触发底仓止损"
+        if q.last > sold - self.params["t_gap_bp"] * sold // 10000:
+            return "等回落接回"
+        if q.ask <= 0:
+            # 末价达标但没有卖一时保留本轮意图，撮合记录实际未成交原因。
+            return "" if intent else "无卖一报价"
+        qty = min(remaining, qty_limit, account.max_position_qty(q.ask)) // LOT * LOT
+        if qty < LOT:
+            return "回补可用资金或数量不足一手"
+        sale = self._sale_net.get(q.code)
+        if sale is None:
+            # 兼容只有成交价和股数的旧回补快照。
+            amount = money(sold, remaining)
+            sale = (amount - sum(charges("卖出", amount)), remaining)
+        net, sold_qty = sale
+        amount = money(q.ask, qty)
+        cost = amount + sum(charges("买入", amount))
+        # 交叉相乘保留分以下精度。分批接回时卖出费用按原成交均摊，买入费用逐笔计。
+        if net * qty <= cost * sold_qty:
+            return "卖一价扣除双边费用后无正价差"
+        return ""
 
     def available(self, code: str, day: str, qty: int) -> int:
         bought_day, bought = self._bought.get(code, ("", 0))
@@ -118,12 +156,14 @@ class TrendT(Strategy):
             # 当天未触发底仓退出才可以接回。未成交不会丢失意向。
             if pos.code in self.t_open:
                 sold, remaining = self.t_open[pos.code]
-                if q.last <= sold - p["t_gap_bp"] * sold // 10000 and pos.sellable(ctx.day):
-                    return TrendOrder("买入", pos.code, _COVER, "正T回补",
-                                      f"卖 {sold/1000:.3f} → 买 {q.ask/1000:.3f}，待补 {remaining} 股",
-                                      qty_limit=remaining)
-                return Decision("观望", pos.code, "等回落接回", "正T等待",
-                                f"成交价 {sold/1000:.3f}，回落 {p['t_gap_bp']}bp 接回 {remaining} 股")
+                blocked = self.cover_block(s, q, ctx.now, remaining, intent=True)
+                if blocked:
+                    return Decision("观望", pos.code, blocked, "正T等待",
+                                    f"成交价 {sold/1000:.3f}，回落门槛 {p['t_gap_bp']}bp，待补 {remaining} 股")
+                offer = f"买 {q.ask/1000:.3f}" if q.ask > 0 else "等待卖一报价"
+                return TrendOrder("买入", pos.code, _COVER, "正T回补",
+                                  f"卖 {sold/1000:.3f} → {offer}，待补 {remaining} 股",
+                                  qty_limit=remaining)
             # 冲高做T：卖出部分仓位
             if chg >= p["trend_bp"] and pos.qty >= 200 and available >= LOT:
                 frac = p["t_frac"]

@@ -211,6 +211,58 @@ class WatchBoardTests(unittest.TestCase):
         self.assertEqual((locked["side"], locked["price"], locked["at"]), ("观察", 0, 0))
         self.assertFalse(row["fills"] or row["events"])
 
+    def test_gap_keeps_selected_holding_without_sell_event_or_new_cost(self):
+        a = self.agent("gap")
+        self.buy(a, self.a, self.now - timedelta(days=3))
+        pos = a.account.positions[self.a]
+        initial = (pos.qty, pos.cost, pos.buy_ts, a.account.cash, a.account.seq)
+        self.frame(self.quote(self.a, 10500, opening=10530))
+        with patch.object(a.strategy, "decide", side_effect=AssertionError("预览不得操作个体策略")):
+            preview = self.board.get("gap")["exits"][0]
+            self.assertEqual(preview["side"], "观察")
+            self.assertIn("保留原仓", preview["condition"])
+        self.tick(a)
+        self.assertEqual((pos.qty, pos.cost, pos.buy_ts, a.account.cash, a.account.seq), initial)
+        self.assertIs(a.account.positions[self.a], pos)
+        self.assertNotIn(self.a, a.watchlist)
+        self.assertNotIn(self.a, a.first_sells)
+        self.assertIn("保留原仓", a.last_decision.thought)
+        row = self.board.get("gap")
+        self.assertFalse(row["events"] or row["fills"] or row["entry"])
+        self.assertEqual(row["exits"][0]["side"], "观察")
+        self.assertIn("保留原仓", row["exits"][0]["condition"])
+        # 下一帧开仓条件消失，原止盈可以正常执行。
+        self.now += timedelta(seconds=10)
+        self.frame(self.quote(self.a, 10500, opening=10650))
+        self.tick(a)
+        self.assertNotIn(self.a, a.account.positions)
+        self.assertEqual(a.first_sells[self.a][1], "高开目标达成")
+        self.assertEqual(self.board.get("gap")["fills"][0]["side"], "卖出")
+        # 更晚一帧独立重新入选，即使价高于上次卖价也按原策略买入。
+        self.now += timedelta(seconds=20)
+        self.frame(self.quote(self.a, 10700, opening=10650))
+        self.tick(a)
+        self.assertEqual(a.account.seq, initial[4] + 2)
+        self.assertIn(self.a, a.account.positions)
+        self.assertEqual(self.board.get("gap")["fills"][-1]["side"], "买入")
+
+    def test_gap_retention_does_not_block_other_orders_or_keep_stale_signals(self):
+        a = self.agent("gap")
+        for c in (self.a, self.b):
+            self.buy(a, c, self.now - timedelta(days=3))
+        self.frame(self.quote(self.a, 10500, opening=10530),
+                   self.quote(self.b, 9600, low=9500), self.quote("600003", 10600))
+        self.tick(a)
+        self.assertEqual(set(a.account.positions), {self.a, "600003"})
+        self.assertIn("保留原仓", a.last_decision.detail)
+        self.assertEqual(set(a.first_sells), {self.b})
+        self.assertEqual(set(a.watchlist), {"600003"})
+        self.now = self.now.replace(minute=10)
+        self.frame(self.quote(self.a, 10500, opening=10530), self.quote("600003", 10600))
+        self.tick(a)
+        self.assertNotIn(self.a, a.account.positions)
+        self.assertFalse(a.retained[1])
+
     def test_no_ask_no_budget_no_slot_no_promised_trade(self):
         agent = self.agent("dragon")
         self.frame(self.quote(self.a, ask=0))

@@ -84,7 +84,8 @@ RULES: dict[str, dict] = {
         title="趋势做T", tag="趋势+日内T",
         summary="趋势持有为主，日内用部分仓位高抛低吸降成本（正 T）。",
         entry=["09:35 起至 14:30 前，现价高于 ma_window 日均线且不低于日内均价",
-               "高抛成交后，从实际成交价回落 t_gap_bp 时尝试接回尚未补足的股数"],
+               "高抛成交后，最新价从实际成交价回落 t_gap_bp 时评估回补",
+               "按卖一价、可买整手数和双边费用核算，净价差为正才接回，否则继续等待"],
         exit=["跌至 stop_bp 止损线优先卖出可卖部分，第 5 日起复核十日均线",
               "持仓至少 200 股且浮盈达到 trend_bp 时按 t_frac 减仓"],
         risk=["按整手交易，回补部分当日不可再卖", "回补不跨日，风险退出优先"],
@@ -107,7 +108,7 @@ RULES: dict[str, dict] = {
         universe=STOCK_RULE),
     "gap_momentum": dict(
         title="竞价高开", tag="开盘动量",
-        summary="集合竞价高开 2~8%、开盘不破均价、放量追击。",
+        summary="按当前高开幅度区间、成交额、开盘价和日内均价筛选强势股。",
         entry=["高开幅度 min_gap_bp~max_gap_bp", "window 时间窗内",
                "不破日内均价、放量"],
         exit=["target_bp 止盈", "stop_bp 止损", "高开承接转弱后复核"],
@@ -136,6 +137,12 @@ RULES: dict[str, dict] = {
 
 def describe(key: str, engine: str | None = None) -> dict:
     rules = _describe(key, engine)
+    if key in RULES and key != "trend_t":
+        note = ("普通止盈或允许延持的出场信号触发时，用同一帧行情按原策略和可用名额重新选股，仍入选则保留原仓。"
+                "止损、强制到期和尾盘强平优先。")
+        if key != "etf_hft":
+            note += "实际卖出后再次入选，仍按原开仓规则处理。"
+        rules["exit"] = [*rules["exit"], note]
     horizon = HORIZONS.get(engine if key == "quant" else key)
     if horizon:
         rules["holding"] = horizon

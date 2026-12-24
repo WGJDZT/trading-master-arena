@@ -142,10 +142,11 @@ def projection(strategy_key: str, ctx: Context, *, trend=None, low_other="",
         if pending and not reason:
             sold, qty = pending
             target = sold - p["t_gap_bp"] * sold // 10000
-            if q.ask > 0 and min(qty, ctx.account.max_position_qty(q.ask)) < LOT:
-                return observe("回补可用资金或数量不足一手")
-            return hint(f"回补条件 · 现价≤{target/1000:.3f}，止损优先",
-                        triggered=q.last <= target, cover=True)
+            blocked = trend.cover_block(ctx.account, q, ctx.now, qty)
+            if blocked:
+                return observe(f"{blocked} · 回补条件为现价≤{target/1000:.3f}且扣费后价差为正")
+            return hint(f"回补条件 · 现价≤{target/1000:.3f}，卖一价扣费后价差为正，止损优先",
+                        triggered=True, cover=True)
         if available < LOT:
             return observe("T+1 剩余部分当日不可卖")
         if reason:

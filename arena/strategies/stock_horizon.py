@@ -6,40 +6,45 @@ from .base import Decision
 
 def short_exit(kind, age, minute, q, cost, peak, p):
     """返回当前应执行的出场原因。没有报价、T+1 和跌停封板由调用方处理。"""
+    return _exit_rule(kind, age, minute, q, cost, peak, p)[0]
+
+
+def _exit_rule(kind, age, minute, q, cost, peak, p):
+    """第二项表示可以复选续持。止损和持有上限不参与复选。"""
     last = q.last
     if kind == "dragon":
         if last * 10000 <= cost * (10000 + p["stop_bp"]):
-            return "打板止损"
+            return "打板止损", False
         base = max(1, int(p["max_hold_days"]))
         if age < base or (age == base and minute < 590):
-            return ""
+            return "", False
         sealed = last == (q.prev * 11 + 50) // 100 * 10
         # 收在板上允许连续持有。开板后以涨幅和距日高的回落判断承接。
         continued = (last > cost and last >= q.opening and last * 100 >= q.prev * 105
                      and last * 100 >= q.high * 99)
         if sealed or (age < max(5, base) and continued):
-            return ""
-        return "打板持有期复核，强度不足"
+            return "", False
+        return "打板持有期复核，强度不足", age < max(5, base)
 
     target = cost * (10000 + p["target_bp"]) // 10000
     stop = cost * (10000 - p["stop_bp"]) // 10000
     if last <= stop or (kind == "break" and last < q.vwap * 985 // 1000):
         if kind == "tail":
-            return f"跌破失效线 -{p['stop_bp']}bp"
-        return "动量衰减/破失效线" if kind == "break" else "跌破失效线"
+            return f"跌破失效线 -{p['stop_bp']}bp", False
+        return ("动量衰减/破失效线" if kind == "break" else "跌破失效线"), False
 
     firm = last > cost and last > q.prev and last >= q.opening and last * 100 >= q.high * 99
     if kind == "tail":
         days = max(1, int(p["max_hold_days"]))
         if age > days or (age == days and minute >= 895):
-            return "隔夜持仓到期，纪律出清"
+            return "隔夜持仓到期，纪律出清", False
         if firm:
-            return ""
+            return "", False
         if last >= target:
-            return f"达到隔夜溢价目标 +{p['target_bp']}bp"
+            return f"达到隔夜溢价目标 +{p['target_bp']}bp", True
         if minute >= 585 and last > cost:
-            return "次日冲高落袋（正收益）"
-        return "隔夜持仓到期，强度不足" if minute >= 680 and age >= days else ""
+            return "次日冲高落袋（正收益）", True
+        return ("隔夜持仓到期，强度不足", True) if minute >= 680 and age >= days else ("", False)
 
     if kind == "break":
         days, minute_due, label = 5, 680, "追涨"
@@ -54,19 +59,19 @@ def short_exit(kind, age, minute, q, cost, peak, p):
     else:
         raise ValueError(kind)
     if age > days or (age == days and minute >= minute_due):
-        return label + "持仓到期"
+        return label + "持仓到期", False
     # 突破和反核保留原止盈，强势延持只接替原本的定点退出。
     if strong and (kind == "gap" or last < target):
-        return ""
+        return "", False
     if last >= target:
         if kind == "break":
-            return f"动量目标 +{p['target_bp']}bp 达成"
-        return "高开目标达成" if kind == "gap" else "反弹目标达成"
+            return f"动量目标 +{p['target_bp']}bp 达成", True
+        return ("高开目标达成" if kind == "gap" else "反弹目标达成"), True
     if kind == "gap" and peak >= target and last > cost and last * 100 <= peak * 99:
-        return label + "冲高回落兑现"
+        return label + "冲高回落兑现", True
     if minute >= minute_due or (age > 1 and last <= q.prev):
-        return label + "持仓到期，强度不足"
-    return ""
+        return label + "持仓到期，强度不足", True
+    return "", False
 
 
 def swing_exit(kind, age, minute, price, cost, closes, alternative=False):
@@ -97,10 +102,11 @@ def short_decision(kind, ctx, pos, p):
     if q.at_limit_down:
         return Decision("观望", pos.code, "跌停封板无法成交", "持仓跟踪", "等待开板后重新评估")
     age = ctx.age()
-    reason = short_exit(kind, age, ctx.m, q, pos.cost, pos.peak, p)
+    reason, review = _exit_rule(kind, age, ctx.m, q, pos.cost, pos.peak, p)
     detail = f"{pos.code} 已跨 {age} 个交易日 · 成本 {pos.cost/1000:.3f} · 现价 {q.last/1000:.3f}"
     if reason:
-        return Decision("卖出", pos.code, reason, "持仓出场", f"{reason} · {detail}")
+        return Decision("卖出", pos.code, reason, "持仓出场", f"{reason} · {detail}",
+                        review_entry=review)
     review = {"dragon":"打板接力", "gap":"高开承接", "break":"突破延续",
               "tail":"隔夜溢价", "reverse":"反弹延续"}[kind]
     return Decision("观望", pos.code, review, "动态持有", f"{detail} · 跟踪{review}")

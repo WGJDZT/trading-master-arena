@@ -17,7 +17,7 @@ from .config import (BARS_COVERAGE, FOCUS_TOP, HEARTBEAT_SECONDS, INITIAL_CENTS,
                      LIMIT_BP, MAX_POSITIONS, STOCK_POOL, TICK_SECONDS, URL)
 from .strategies import describe, param_label
 
-VERSION = "1.30"
+VERSION = "1.31"
 REFRESH_MS = 4.0               # 上位机巡检间隔（秒），与 web/app.js 保持一致
 
 # 排名行只需要这些字段。v1.2 把 4 份「完整个体快照」塞进 rankings，

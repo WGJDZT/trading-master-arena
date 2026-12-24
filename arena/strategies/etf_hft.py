@@ -113,17 +113,18 @@ class EtfHft(Strategy):
                 return Decision("卖出", code, f"尾盘平仓 · 浮盈 {gain}bp",
                                 "尾盘强制平仓", "日内不留隔夜敞口",
                                 f"持仓 {held}s · 现价 {q.bid/1000:.3f} · 成本 {pos.cost/1000:.3f}")
+            last = (q.last - cost) * 10000 // cost
+            peak = (max(pos.peak, q.last) - cost) * 10000 // cost
+            limit = horizon_seconds(p["hold_seconds"], p["profit_bp"], gain, last, peak)
             if gain >= p["profit_bp"]:
                 return Decision("卖出", code, f"日内T止盈 +{gain}bp", "正T止盈",
                                 f"达到目标 {p['profit_bp']}bp，清仓后同一 ETF 等待 {COOLDOWN} 秒",
-                                f"持仓 {held}s · 均价 {q.vwap/1000:.3f}")
+                                f"持仓 {held}s · 均价 {q.vwap/1000:.3f}",
+                                review_entry=held < limit and q.last >= q.vwap * (10000-p["stop_bp"]) // 10000)
             if gain <= -p["stop_bp"] or q.last < q.vwap * (10000 - p["stop_bp"]) // 10000:
                 return Decision("卖出", code, f"止损/跌破均价 {gain}bp", "风控离场",
                                 f"触发 -{p['stop_bp']}bp 止损或跌破日内均价",
                                 f"持仓 {held}s · 现价 {q.last/1000:.3f}")
-            last = (q.last - cost) * 10000 // cost
-            peak = (max(pos.peak, q.last) - cost) * 10000 // cost
-            limit = horizon_seconds(p["hold_seconds"], p["profit_bp"], gain, last, peak)
             detail = f"交易时长 {held}/{limit}s · 买一 {gain}bp · 最新 {last}bp · 峰值 {peak}bp"
             if held >= limit:
                 return Decision("卖出", code, f"持仓超时 {held}s · {gain}bp", "时间止损",

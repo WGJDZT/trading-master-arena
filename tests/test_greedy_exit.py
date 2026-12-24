@@ -78,6 +78,16 @@ class GreedyExitTests(unittest.TestCase):
         frame = {A: replace(quote(NOW, 10100), high=10800)}
         self.assertIn("冲高回落", exit_signal(source, self.account, NOW, frame, DATES))
 
+    def test_gap_retention_when_checking_an_independent_holding(self):
+        source = dict(strategy="gap_momentum")
+        q = replace(quote(NOW, 10500), opening=10530, high=10700)
+        before = deepcopy(self.account)
+        self.assertEqual(exit_signal(source, self.account, NOW, {A: q}, DATES), "")
+        self.assertEqual(self.account, before)
+        self.assertIn("目标达成", exit_signal(source, self.account, NOW,
+                                             {A: replace(q, opening=10700)}, DATES))
+        self.history.assert_not_called()
+
     def test_trend_first_partial_sell_counts_and_does_not_execute(self):
         before = deepcopy(self.account)
         self.assertEqual(self.signal("trend_t", 10400, t_frac=0.25), "冲高做T卖出 25%")

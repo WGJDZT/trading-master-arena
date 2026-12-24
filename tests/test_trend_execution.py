@@ -13,6 +13,7 @@ from arena.agent import Agent
 from arena.config import MAX_POSITIONS
 from arena.master import Master
 from arena.strategies import Decision
+from arena.watch_exit import projection
 
 
 class TrendExecutionTests(unittest.TestCase):
@@ -92,12 +93,63 @@ class TrendExecutionTests(unittest.TestCase):
         self.assertNotIsInstance(self.execute(q, d), Fill)
         cutoff = 10480 - 10480 * 35 // 10000
         self.assertEqual(self.decide(self.quote(cutoff + 1)).action, "观望")
-        buy = self.decide(self.quote(cutoff))
-        f = self.execute(self.quote(cutoff, ask=cutoff + 10), buy)
-        self.assertEqual((f.qty, f.price), (300, cutoff + 10))
+        self.assertEqual(self.decide(self.quote(cutoff)).action, "观望")
+        good = self.quote(10430, ask=10434)
+        buy = self.decide(good)
+        # 决策后卖一上移，即便末价仍在条件内，撮合也必须按实际卖一重算。
+        self.assertIn("双边费用", self.execute(self.quote(10430, ask=10435), buy))
+        self.assertEqual(self.a.strategy.t_open[self.code], (10480, 300))
+        net = f.amount - f.fee - f.stamp - f.impact
+        f = self.execute(good, buy)
+        self.assertEqual((f.qty, f.price), (300, 10434))
+        self.assertEqual(net - f.amount - f.fee - f.impact, 1)
         self.assertEqual(self.a.account.positions[self.code].qty, 1000)
         self.assertFalse(self.a.strategy.t_open)
         self.assertNotIsInstance(self.execute(self.quote(cutoff), buy), Fill)
+        self.check_ledger()
+
+    def test_cover_observes_ask_and_net_spread_including_minimum_commission(self):
+        self.seed()
+        self.execute(self.quote(10501))
+        day = self.now.date().isoformat()
+        for ask, reason in ((0, "无卖一报价"), (10502, "双边费用"), (10455, "双边费用")):
+            with self.subTest(ask=ask):
+                # 在 10.455 接回 300 股恰好收支相抵，不能算作正价差。
+                q = self.quote(10450, ask=ask)
+                d = self.decide(q)
+                if not ask:
+                    self.assertEqual(d.action, "买入")
+                    self.assertEqual(self.execute(q, d), reason)
+                else:
+                    self.assertEqual(d.action, "观望")
+                    self.assertIn(reason, d.reason)
+                ctx = self.a._context(self.now, day, 600, {q.code: q}, {}, {}, view=q.code)
+                hint = projection("trend_t", ctx, trend=self.a.strategy)
+                self.assertEqual((hint["side"], hint["price"]), ("观察", 0))
+                self.assertIn(reason, hint["condition"])
+        self.assertEqual(self.execute(self.quote(10450, ask=10454)).qty, 300)
+        self.check_ledger()
+
+    def test_cover_preserves_last_trigger_without_extra_ask_threshold(self):
+        self.seed(10000)
+        self.execute(self.quote(10480))
+        cutoff = 10480 - 10480 * 35 // 10000
+        self.assertEqual(self.decide(self.quote(cutoff + 1)).action, "观望")
+        # 末价达标且卖一价扣费后仍有正价差，允许接回。
+        self.assertEqual(self.execute(self.quote(cutoff, ask=cutoff + 10)).qty, 3000)
+        self.check_ledger()
+
+    def test_partial_cover_prorates_original_sale_after_restart(self):
+        self.seed()
+        self.execute(self.quote(10500))
+        q = self.quote(10440)
+        order = replace(self.decide(q), qty_limit=200)
+        self.assertEqual(self.execute(q, order).qty, 200)
+        self.start_agent()
+        self.assertEqual(self.a.strategy.t_open[self.code], (10500, 100))
+        # 卖出费用按原 300 股摊分，余下 100 股接回另付最低买入佣金。
+        self.assertEqual(self.decide(self.quote(10421)).action, "观望")
+        self.assertEqual(self.execute(self.quote(10420)).qty, 100)
         self.check_ledger()
 
     def test_missing_bid_ask_or_stale_quote_never_advances_state(self):
@@ -241,6 +293,9 @@ class TrendExecutionTests(unittest.TestCase):
         self.execute(self.quote(10500))
         # 模拟别的标的合法建仓占用现金，余款仅够两手。
         self.seed(29100, "600002", days=0)
+        # 卖一升高时实际仅够一手。一手的费用与按三手估计不同。
+        self.assertEqual(self.a.account.max_position_qty(10440), 100)
+        self.assertIn("双边费用", self.decide(self.quote(10440)).reason)
         f = self.execute(self.quote(10000))
         self.assertEqual(f.qty, 200)
         self.assertEqual(self.a.strategy.t_open[self.code], (10500, 100))

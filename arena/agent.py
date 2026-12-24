@@ -20,6 +20,7 @@ from .config import (AgentSpec, CLOSE_SETTLE, FOCUS_TOP, HEARTBEAT_SECONDS, LOT,
                      STOCK_POOL, TICK_SECONDS)
 from .strategies import make, describe, Context, Decision
 from .strategies.base import Strategy
+from .strategies.retention import reselected
 from .strategies.etf_hft import COOLDOWN, EtfHft
 from .strategies.trend_t import TrendOrder, TrendT
 from .account import Account, Fill
@@ -101,6 +102,7 @@ class Agent:
         self.last_frame_version = -1
         self.selection_frame = -1   # 只读进度，供主体区分本轮选股开始与完成
         self.first_sells = {}      # 本交易日每只股票的首次卖出信号，含有意图但未成交
+        self.retained = (-1, {})  # 同帧复选续持，独立于卖出意图和成交
         self.decision_runs = 0
         self.timing = {}
         self.last_decision = Decision("观望", "", "等待首帧行情", "初始化", "")
@@ -494,7 +496,14 @@ class Agent:
             if self.account.seq > before:
                 self.timing = dict(self.timing, filled=int(now.timestamp()),
                                    fill_ms=round((done - decided) * 1000, 2))
-            if not decisions and observations:
+            kept = self.retained[1]
+            if kept:
+                summary = " ｜ ".join(f"{code} {note}" for code, note in kept.items())
+                if decisions:
+                    decision.detail = (summary + " ｜ " + decision.detail)[:360]
+                else:
+                    decision.thought = summary[:240]
+            elif not decisions and observations:
                 decision.thought = " ｜ ".join(observations)[:240]
             self.last_decision = decision
         elif active:
@@ -525,13 +534,10 @@ class Agent:
 
     def _decide_all(self, now, day, m, focus, bars, perf, frame,
                     observations: list[str] | None = None) -> list[Decision]:
-        """两轮决策：①逐仓出场评估（每仓独立视角）②空位持续选股入场。
+        """逐仓评估出场，按同帧开仓排名复核可延持的卖单，再为空位选股。
 
-        出场与入场严格分开：出场轮只看已有持仓，入场轮看不到任何持仓，
-        这样每个策略仍能沿用「有仓管仓 / 无仓选股」的既有分支。
-
-        先由策略筛选，再用候选强度和已平仓历史决定金额。超额候选只备案。
-        既有仓位继续按原条件办理卖出和做 T。
+        复选只决定是否保留原仓。新仓仍按候选强度和已平仓历史决定金额，
+        超额候选只备案。止损、硬到期和计划内做 T 不参与复选。
         """
         out: list[Decision] = []
         # ① 逐仓出场：对当前每个持仓单独跑一次策略
@@ -543,11 +549,18 @@ class Agent:
                 out.append(d)
             elif observations is not None and (d.reason or d.thought):
                 observations.append(f"{code} {d.reason} {d.thought}".strip())
+        # 先解决同一标的同时触发普通卖出和重新入选的冲突，再发布真实意图。
+        policy = self._entry_plan(frame)
+        kept = {}
+        if any(d.review_entry for d in out):
+            ctx = self._context(now, day, m, focus, bars, perf, entry_only=True)
+            kept = reselected(self.strategy, ctx, out, policy["limit"])
+            out = [d for d in out if not (d.review_entry and d.code in kept)]
+        self.retained = (self.last_frame_version, kept)
         # ② 入场：按空位循环选股，已持仓 + 本帧已选标的都从候选池剔除。
         #    每轮重新调用策略、重新排序，选出当前最优的一只；策略观望即停。
         #    v1.8：每轮买入候选同步沉淀到当日备案池（只读记录，不改变 decisions）；
         #    即使满仓（room=0）也扫描一次用于备案，做到「持续选股、择优备用」。
-        policy = self._entry_plan(frame)
         room = policy["room"]
         picked: set[str] = set(self.account.positions)
         rounds = max(1, MAX_POSITIONS - len(picked)) if room and (policy["available"] or out) else 1
@@ -661,6 +674,9 @@ class Agent:
                     if not held or not pending:
                         return "无待回补持仓"
                     options["qty_limit"] = min(d.qty_limit, pending[1])
+                    blocked = self.strategy.cover_block(account, q, now, options["qty_limit"])
+                    if blocked:
+                        return blocked
                     budget = account.cash
                 else:
                     if held:

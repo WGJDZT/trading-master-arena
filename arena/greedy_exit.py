@@ -5,10 +5,12 @@ from copy import deepcopy
 from datetime import datetime
 from threading import local
 
-from . import clock, databank
+from . import clock, databank, market
 from .account import Account
+from .config import FOCUS_TOP, MAX_POSITIONS
 from .strategies import Context, REGISTRY, make
 from .strategies.quant_holding import WINDOWS
+from .strategies.retention import reselected
 
 
 _quant = local()
@@ -62,6 +64,16 @@ def exit_signal(source: dict, account: Account, now: datetime, frame: dict,
 
     decision = strategy.decide(ctx)
     if decision.action == "卖出" and decision.code == pos.code:
+        if decision.review_entry:
+            # 仅在推荐个体没有同股实仓、需要独立求卖点时调用。已发出的卖点由上层直接执行。
+            if not ctx.bars and kind != "gap_momentum":
+                ctx.bars = databank.history_all(260)
+            pool = set(market.active_ranking(frame, FOCUS_TOP))
+            pool.update(strategy.params.get("universe") or ())
+            pool.add(pos.code)
+            ctx.quotes = {c: row for c, row in frame.items() if c in pool and row.kind == "stock"}
+            if reselected(strategy, ctx, [decision], 1 if kind == "full_board" else MAX_POSITIONS):
+                return ""
         if kind == "quant":
             # 卖点由调用方锁定，不再保留本笔持仓引用的全市场日线快照。
             _quant.__dict__.clear()

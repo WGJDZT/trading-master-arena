@@ -87,7 +87,7 @@ class QuantStrategy(Strategy):
                                 f"目标 {target/1000:.3f} · 失效 {stop/1000:.3f}")
             if q.last >= target:
                 return Decision("卖出", pos.code, "量化目标达成", "量化止盈",
-                                f"{chg:+.0f}bp")
+                                f"{chg:+.0f}bp", review_entry=q.last > max(stop, q.vwap * 97 // 100))
             if q.last <= stop or q.last <= q.vwap * 97 // 100:
                 return Decision("卖出", pos.code, "量化止损/趋势破坏", "量化止损",
                                 f"{chg:+.0f}bp")
@@ -96,8 +96,10 @@ class QuantStrategy(Strategy):
                 if age >= WINDOWS[p["engine"]][0]:
                     reason = self._review(ctx).exit_reason(pos.code, age)
                     if reason:
+                        # 跌出前一成的股票不可能仍是多因子首名，不再重复计算整个截面。
                         return Decision("卖出", pos.code, reason, "量化持仓复核",
-                                        f"持有 {age} 个交易日 · {chg:+.0f}bp")
+                                        f"持有 {age} 个交易日 · {chg:+.0f}bp",
+                                        review_entry=p["engine"] != "factor_multi")
             return Decision("观望", pos.code, "持有", "量化持仓", f"{chg:+.0f}bp")
 
         if not (580 <= ctx.m < 880):

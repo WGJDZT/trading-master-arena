@@ -10,8 +10,9 @@ import time
 
 from . import clock, databank, reporting, sizing, sizing_signal, store, watch_exit, watch_picker
 from .account import Account
-from .config import LOT, TICK_SECONDS
-from .strategies import Context
+from .config import LOT, MAX_POSITIONS, TICK_SECONDS
+from .strategies import Context, make
+from .strategies.retention import reselected
 
 
 def hhmm(m):
@@ -136,7 +137,7 @@ class WatchBoard:
                     "live" if active else "preview")
             event = agent.watch_event
             stamp = (agent, version, mode, cal, epoch // 60, getattr(agent.account, "seq", 0),
-                     agent.last_frame_version, id(event), id(agent.watch_filled),
+                     agent.last_frame_version, id(agent.retained), id(event), id(agent.watch_filled),
                      bool(event and epoch - event["ts"] >= 60))
             cached = self._cache.get(agent_id)
             if not cached or cached[0] != stamp or epoch >= cached[1]:
@@ -207,6 +208,23 @@ class WatchBoard:
                                              low_other=getattr(agent.strategy, "_other", ""))
                 if hint:
                     data["exits"].append(dict(hint, quote=quote_dict(mine[held], now)))
+            checked, kept = agent.retained
+            if checked != version:
+                kept = {}
+                # 如果盯盘先于个体读到新帧，仅对触发卖点的仓位用独立实例复核。
+                triggered = [r["code"] for r in data["exits"]
+                             if r["side"] == "卖出" and r["priority"] == 100]
+                if triggered and key != "trend_t":
+                    picker = make(key, params)
+                    if cooldown:
+                        picker._sold_at = cooldown
+                    if key == "low_dig":
+                        picker._other = agent.strategy._other
+                    orders = [picker.decide(replace(ctx, view=c)) for c in triggered]
+                    kept = reselected(picker, ctx, orders, 1 if key == "full_board" else MAX_POSITIONS)
+            for hint in data["exits"]:
+                if hint["code"] in kept:
+                    hint.update(side="观察", price=0, at=0, priority=0, condition=kept[hint["code"]])
             data["exits"].sort(key=lambda r: (-r["priority"], r["at"] or float("inf")))
         if key == "full_board" and account.positions:
             data["next_at"] = 0

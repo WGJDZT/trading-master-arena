@@ -73,6 +73,7 @@ class Decision:
     code_tag: str = ""                    # 逐仓评估时的持仓标记（心跳展示用）
     strength: int = field(default=50, kw_only=True)  # 通过准入后的信号强度
     rank: int = field(default=1, kw_only=True)       # 该轮有卖一的候选顺位
+    review_entry: bool = field(default=False, kw_only=True)  # 普通出场先用本帧原策略复选
 
 
 class Strategy:

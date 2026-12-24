@@ -69,13 +69,14 @@ class LowDig(Strategy):
             if not pos.sellable(ctx.day):
                 return Decision("观望", pos.code, "T+1 锁仓", "低位持仓",
                                 f"失效线 {stop/1000:.3f} · 目标 {target/1000:.3f}")
+            age = ctx.age()
             if q.last >= target:
                 return Decision("卖出", pos.code, "达到波段目标", "止盈",
-                                f"目标 {target/1000:.3f} 已达成")
+                                f"目标 {target/1000:.3f} 已达成",
+                                review_entry=age < 20 or (age == 20 and ctx.m < 870))
             if q.last <= stop:
                 return Decision("卖出", pos.code, "跌破日线失效线", "止损",
                                 f"现价 {q.last/1000:.3f} ≤ {stop/1000:.3f}")
-            age = ctx.age()
             if age >= 5 and (ctx.m >= 870 or age > 20):
                 # 复用上一帧入场轮已经选出的真实候选。仅重验一只，不在逐仓轮重复扫全市场。
                 other = self._other
@@ -87,7 +88,8 @@ class LowDig(Strategy):
                 if reason:
                     return Decision("卖出", pos.code, reason, "持仓效率",
                                     f"已跨 {age} 个交易日 · {reason}" +
-                                    (f" · 另有候选 {other}" if alternative else ""))
+                                    (f" · 另有候选 {other}" if alternative else ""),
+                                    review_entry=age < 20)
             return Decision("观望", pos.code, "持有待涨", "低位持仓",
                             f"成本 {pos.cost/1000:.3f} · 目标 {target/1000:.3f}",
                             f"失效线 {stop/1000:.3f}")
