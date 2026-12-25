@@ -140,6 +140,23 @@ class MinuteArchiveTests(unittest.TestCase):
         db.execute("INSERT INTO fills(ts,day,code,side,qty) VALUES(?,?,?,?,?)",
                    (ts, f"2026-12-{day}", f"{code:06d}", "买入" if qty > 0 else "卖出", abs(qty)))
 
+    def test_greedy_holding_and_exit_days_survive_without_daily_records(self):
+        self.expired_samples((1, 2, 3))
+        agent, _ = self.ledger("one")
+        _, db = self.ledger("greedy")
+        with db:
+            db.execute("DELETE FROM days")
+            self.trade(db, 1, 18, 100)
+            self.trade(db, 1, 22, -100)
+            self.trade(db, 2, 18, 100)
+            self.trade(db, 2, 21, -100)
+        before = list(db.iterdump())
+        archive._prune([agent])
+        self.assertEqual(before, list(db.iterdump()))
+        for code in (1, 2, 3):
+            points = archive.load(f"{code:06d}", DAY)["points"]
+            self.assertEqual(len(points), 3 if code in (1, 2) else 0)
+
     def test_old_holding_days_trade_neighbors_and_observation_closes_survive(self):
         self.expired_samples(range(1, 12))
         agent, db = self.ledger("one")

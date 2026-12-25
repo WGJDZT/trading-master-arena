@@ -17,7 +17,7 @@ from .config import (BARS_COVERAGE, FOCUS_TOP, HEARTBEAT_SECONDS, INITIAL_CENTS,
                      LIMIT_BP, MAX_POSITIONS, STOCK_POOL, TICK_SECONDS, URL)
 from .strategies import describe, param_label
 
-VERSION = "1.31"
+VERSION = "1.32"
 REFRESH_MS = 4.0               # 上位机巡检间隔（秒），与 web/app.js 保持一致
 
 # 排名行只需要这些字段。v1.2 把 4 份「完整个体快照」塞进 rankings，
@@ -650,7 +650,7 @@ class Master:
             phase=system["phase"],
             system=system,
             market=self.market_state(),
-            greedy=self.greedy,
+            greedy=self.greedy, greedy_history=True,
             agents=rows, profiles=profiles,
             rankings={p: self.ranking(p, rows=rows) for p in ("day","month","win","total","score")},
             heartbeat=self.heartbeat_stream(snapshots=rows),

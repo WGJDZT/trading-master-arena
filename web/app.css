@@ -422,6 +422,99 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
 }
 @media(max-width:900px){#panel-greedy{scroll-margin-top:4rem}}
 @media(max-width:480px){#navMain,#navGreedy{padding-inline:8px}}
+
+/* 贪心模拟 · 账户收益和单票收益分别展示 */
+.greedy-metrics>div:last-child b{display:inline-block;margin-right:.5rem}
+.greedy-metrics strong{font:600 .94rem var(--mono)}
+#greedyJourney{margin-top:15px;--gj-line:rgba(167,139,250,.21);line-height:1.6}
+#greedyJourney button{background:transparent;color:var(--sub);cursor:pointer;font-size:.92rem;
+  padding:.28rem .7rem;border:1px solid var(--line2);border-radius:7px}
+#greedyJourney button:disabled{opacity:.4;cursor:default}
+#greedyJourney button:not(:disabled):hover{color:var(--cyan);border-color:var(--cyan)}
+.gj-top{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px}
+.gj-plot,.gj-effect,#gjReview{border:1px solid var(--gj-line);border-radius:12px;background:#0c1526;padding:15px 18px}
+.gj-plot{background:linear-gradient(160deg,#191f39 0%,#0d172a 75%);display:flex;flex-direction:column;min-width:0}
+.gj-switch,.gj-steps{display:flex;gap:5px;flex-wrap:wrap;margin-left:auto}
+#greedyJourney .gj-switch button[aria-pressed=true]{background:#342c55;color:#dfd5ff;border-color:#7869b4}
+#gjGraph{flex:1;display:flex;align-items:center;justify-content:center}
+.gj-grid{position:relative;flex:1;align-self:stretch;min-height:8rem;margin:1.1rem 1.65rem 2.3rem 5.35rem;
+  background:linear-gradient(180deg,var(--line) 1px,transparent 1px) 0 0/100% 25%}
+.gj-grid svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.gj-axis,.gj-tick{position:absolute;font:.88rem var(--mono);white-space:nowrap;color:var(--sub)}
+.gj-axis{right:calc(100% + .9rem);transform:translateY(-50%)}
+.gj-tick{top:calc(100% + 6px);transform:translateX(-50%)}
+.gj-zero,.gj-bar{display:block;position:absolute}
+.gj-zero{width:100%;border-top:1px dashed #526480}
+.gj-bar{transform:translateX(-50%);min-height:2px;border-radius:4px;background:currentColor;opacity:.75}
+#greedyJourney button.gj-dot,.gj-origin{position:absolute;width:1.6rem;height:1.6rem;border:0;padding:0;
+  display:grid;place-items:center;border-radius:50%;transform:translate(-50%,-50%);color:var(--violet)}
+.gj-dot::before,.gj-origin::before{content:"";width:.62rem;height:.62rem;background:#131a31;border:2px solid;
+  border-radius:50%;box-sizing:border-box}
+#greedyJourney .gj-dot.live{color:var(--cyan)}
+.gj-dot[aria-pressed=true]::before,.gj-dot:hover::before{background:currentColor;box-shadow:0 0 0 5px #a78bfa30}
+#gjLegend,.gj-title,.gj-verdict,#gjOutcomes,.gj-subhead,#gjNote,#gjHistory,#gjGroups{color:var(--sub)}
+#gjLegend,.gj-title,.gj-verdict{display:flex;align-items:center;gap:.3rem 1rem;flex-wrap:wrap}
+#gjLegend{justify-content:space-between;font-size:.9rem}
+#gjOutcomes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 8px;margin:12px 0}
+#gjOutcomes span,#gjNote,.gj-verdict,#gjCount{font-size:.9rem}
+#gjCount{margin-left:auto}
+#gjOutcomes b{display:block;font:600 1.04rem/1.7 var(--mono);overflow-wrap:anywhere}
+#gjOutcomes b:not(.up,.down,.flat),.gj-title>b,.gj-flow b,#gjGroups b{color:var(--ink)}
+#gjNote{padding-top:8px;border-top:1px solid var(--line)}
+.gj-subhead{margin:18px 0 10px}
+.gj-title>b{font-size:1.12rem}
+.gj-round{color:#d5caff;background:#30294b;border-radius:6px;padding:2px 9px}
+.gj-title strong{font:600 1.07rem var(--mono);margin-left:auto}
+.gj-flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:14px 0;gap:14px;color:var(--sub)}
+.gj-flow>div{display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere;position:relative;
+  padding-left:.95rem;border-left:2px solid var(--gj-line)}
+.gj-flow>div::before{content:"";position:absolute;top:.5rem;left:-5px;background:var(--violet);
+  width:8px;height:8px;border-radius:50%}
+.gj-flow>div:last-child::before{background:var(--cyan)}
+.gj-flow time{font:1rem var(--mono);color:var(--ink)}
+.gj-verdict{border-top:1px solid var(--line);padding-top:10px}
+.gj-verdict>span:first-child{color:#cfbfff}
+.gj-verdict>span:last-child{flex-basis:100%}
+#gjMore,#gjMinutes{margin-top:12px}
+#gjMinutes summary,#gjMore summary,#greedyJourney #gjRounds button{cursor:pointer;color:var(--cyan)}
+#gjRounds td.up{color:var(--up)}
+#gjRounds td.down{color:var(--down)}
+.gj-trace{background:#0d1627;border:1px solid var(--line);border-radius:12px;padding:13px 18px;margin-top:10px}
+.gj-trace .gj-grid{height:10rem;margin-left:4.75rem;margin-right:1.2rem}
+.gj-trace .gj-edge{position:absolute;top:calc(100% + 3px);font-size:.875rem;color:var(--sub)}
+.gj-trace .gj-edge:last-child{right:0}
+.gj-trace input{width:100%;cursor:pointer;accent-color:var(--cyan);margin:0}
+.gj-pin{position:absolute;top:0;height:100%;border-left:1px solid var(--cyan);pointer-events:none}
+.gj-mark{position:absolute;transform:translate(-50%,-50%);background:#0d1627;border:1.5px solid;
+  border-radius:50%;line-height:1.4rem;min-width:1.4rem;text-align:center;font-size:.9rem}
+.gj-mark.live{color:var(--cyan)}
+.gj-readout{display:flex;gap:5px 16px;flex-wrap:wrap;color:var(--sub)}
+.gj-readout output{color:var(--ink);margin-left:auto}
+.gj-curve{cursor:crosshair;touch-action:pan-y}
+@container (max-width:580px){
+  .gj-trace .gj-grid{margin-left:3.6rem;margin-right:.7rem}
+  .gj-readout output{margin:0}
+}
+#gjGroups{display:grid;gap:6px;margin:12px 0}
+#gjGroups b{margin-right:10px}
+#greedyDetails #gjMore th:last-child,#greedyDetails #gjMore td:last-child{min-width:7rem;white-space:nowrap}
+@container (max-width:1060px){
+  .gj-top{grid-template-columns:1fr}
+  #gjOutcomes{grid-template-columns:repeat(6,minmax(0,1fr))}
+}
+@container (max-width:920px){
+  #gjOutcomes{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .gj-flow{grid-template-columns:1fr}
+}
+@container (max-width:580px){
+  .gj-plot,.gj-effect,#gjReview{padding:12px}
+  .gj-switch,.gj-steps,.gj-title strong{margin-left:0}
+  #gjOutcomes{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .gj-grid{margin-left:4.5rem;margin-right:1.25rem}
+  .gj-axis,.gj-tick{font-size:.8rem}
+  .gj-axis{right:calc(100% + .5rem)}
+  .gj-steps{flex-basis:100%}
+}
 .view{animation:fade .35s ease both}
 @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .universe-grid{margin-top:14px}

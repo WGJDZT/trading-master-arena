@@ -17,7 +17,7 @@ $('#fixture').innerHTML = block;
 const sandbox = vm.createContext({document,window,location,setInterval(){}});
 const app = read('../web/app.js');
 vm.runInContext(app.slice(0, app.lastIndexOf('  applyRoute();')) +
-  'window.ui={S,render,nav};})();', sandbox);
+  'window.ui={S,render,nav,gj,greedyRounds,gjDecision,showJourney};})();', sandbox);
 const {S,render,nav} = window.ui;
 const ts = Date.UTC(2026, 0, 5, 2, 15) / 1000;
 const refresh = greedy => {
@@ -88,6 +88,49 @@ assert.match(body('greedyHolding'), /当前空仓/);
 assert.match(body('greedyRanked'), /暂无入选股票/);
 assert.match(body('greedyFills'), /卖出.*-2\.35.*卖出信号.*买入/s);
 assert.match($('#greedyResults').textContent, /2 轮.*1 胜.*模拟成交胜率 50\.00%/);
+// 账户收益与单票收益的分母不同。持仓浮盈单列，手续费不能重复扣除。
+const {gj,greedyRounds,gjDecision,showJourney} = window.ui;
+const bought = {...fill,qty:800,amount:880000,fee:500,stamp:0,impact:100,cash:119400,
+  reason:'策略甲 · 选股强度 60/100 · 市场温度 55% · 综合分 56 · 预估胜率 48.00% · 参考 12 轮 · <样本>'};
+const sold = {...bought,id:2,ts:ts+86400,day:'2026-01-06',side:'卖出',reason:'<清仓>',
+  price:11500,amount:920000,fee:500,stamp:460,impact:140,cash:1038300,pnl:38300};
+const later = {...bought,id:3,ts:sold.ts+20,day:sold.day,cash:157700};
+const obs = {...g,fills:[later,sold,bought],closed:1,wins:1,equity:1017700,pnl:17700,ts:later.ts+5,
+  position:{...g.position,buy_ts:later.ts,qty:800,value:860000,last:10750,unrealized:-20600}};
+const history = {seq:3,fills:[bought,sold,later],max_dd_bp:410,entries:{
+  '1':{pick:fast,temperature:55,eligible:2,alternatives:[{...fast,code:'600002',score:55}],days:1}
+}};
+const rounds=greedyRounds(obs,history);
+assert.equal(rounds.length,2);
+assert.equal(rounds[0].rate,38300/880600);
+assert.equal(rounds[0].total,.0383);
+assert.equal(rounds[1].total,.0177);
+assert.equal(rounds[0].fee,1700);
+assert.equal(rounds[1].fee,600);
+assert.match(gjDecision(rounds[0]),/综合分更高/);
+assert.equal(greedyRounds(obs,null)[0].pick.rate_bp,4800);
+assert.equal(greedyRounds({...obs,fills:[later,sold]},null).length,1);
+refresh(obs);
+gj.history=history;
+gj.selected=1;
+showJourney(obs);
+assert.match(body('gjOutcomes'),/\+383\.00.*-206\.00.*100\.0%.*23\.00.*4\.10%/s);
+assert.match(body('gjReview'),/第 1 轮.*已平仓.*4\.35%.*&lt;清仓&gt;.*综合分更高.*3\.83%/s);
+assert.match($('#gjNote').textContent,/仅 1 轮/);
+assert.match(body('gjGraph'),/stroke-dasharray/);
+refresh({...obs,ts:ts+86450});
+assert.equal(gj.index,0,'未发生交易时保留用户正在查看的轮次');
+gj.mode='net'; gj.selected=null;
+showJourney(obs);
+assert.match(body('gjGraph'),/gj-bar up.*gj-bar down/s);
+assert.match(body('gjReview'),/第 2 轮.*浮动盈亏/s);
+$('#gjMore').open=true;
+emit($('#gjMore'),'toggle');
+assert.match(body('gjGroups'),/实际 100\.0%/);
+assert.doesNotMatch(body('gjRounds')+body('gjReview')+body('gjGraph'),/NaN|undefined|Infinity/);
+refresh({...obs,closed:0,wins:0,position:null,fills:[],pnl:0});
+assert.match(body('gjGraph'),/首次买入/);
+assert.equal(gj.history,null);
 S.view = 'agent'; nav(S.data);
 assert(trigger.hidden);
 S.view = 'main'; refresh(null);

@@ -291,6 +291,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self._archive(path)
             if path == "/api/overview":
                 return self._dashboard()
+            if path in ("/api/greedy-history", "/api/greedy-path"):
+                # 仅在展开时读取，交易线程和总览轮询不扫描历史记录。
+                try:
+                    if path == "/api/greedy-path":
+                        from . import greedy_path
+                        buy = (q.get("buy") or [""])[0]
+                        if not (buy.isascii() and buy.isdigit() and len(buy) <= 19
+                                and 0 < int(buy) < 2**63):
+                            return self._json(dict(error="invalid_buy_id"), 400)
+                        history = greedy_path.read(int(buy))
+                    else:
+                        from . import greedy_history
+                        history = greedy_history.read()
+                except KeyError:
+                    return self._json(dict(error="not_found"), 404)
+                except (OSError, sqlite3.Error, ValueError):
+                    return self._json(dict(error="history_unavailable"), 503)
+                return self.payload(json.dumps(history, ensure_ascii=False, allow_nan=False,
+                                               separators=(",", ":")).encode("utf-8"),
+                                    "application/json; charset=utf-8")
             if path in ("/api/review-index", "/api/review-detail", "/api/candidate-bars",
                         "/api/strategy-goals"):
                 # 大表、历史日线只在用户打开报告或图表时读取，独立于总览及策略线程。

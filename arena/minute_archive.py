@@ -300,6 +300,10 @@ def _prune(agents):
         return
     paths = {a.db_path for a in agents}
     paths.update((DB.parent.parent / "agents").glob("*/paper.sqlite3"))
+    # 独立模拟也需要回看从买入到清仓之间的分钟价，只读取成交，不写入账本。
+    greedy = DB.parent.parent / "greedy.sqlite3"
+    if greedy.is_file():
+        paths.add(greedy)
     for day in expired:
         held, observe = set(), set()
         stamp = str(day)
@@ -318,6 +322,8 @@ def _prune(agents):
                     SELECT code, SUM(CASE side WHEN '买入' THEN qty WHEN '卖出' THEN -qty END)
                     FROM fills WHERE ts<? GROUP BY code""", (end,)))
                 held.update(int(code) for code, qty in balances.items() if qty > 0)
+                if path == greedy:
+                    continue  # 独立模拟没有个体日结表记录，只保留持有和成交日。
                 dates = [r[0] for r in db.execute(
                     "SELECT day FROM days WHERE day<=? ORDER BY day DESC LIMIT 6", (target.isoformat(),))]
                 # 按账本中的相邻结算日定位，不用自然日推算周末与节假日。

@@ -360,6 +360,7 @@
   function applyRoute() {
     const parts = (location.hash || '').replace(/^#\/?/, '').split('/').filter(Boolean);
     const was = S.view, prevAgent = S.agent, prevTab = S.tab;
+    S.openGreedy = parts[0] === 'greedy';
     if (was === 'main' && window.scrollY !== undefined) S.mainScroll = window.scrollY;
     S.view = (parts[0] === 'agent' && parts[1]) ? 'agent' : 'main';
     S.agent = S.view === 'agent' ? decodeURIComponent(parts[1]) : '';
@@ -370,8 +371,10 @@
     nav(navData());
     if (was !== S.view) {
       cancelRequest('pollRequest');
+      if (S.view !== 'main') pauseJourney();
       S.nextAt = 0; S.failStreak = 0;
     }
+    if (S.openGreedy && S.data?.greedy) openGreedy();
     if (prevAgent !== S.agent || prevTab !== S.tab) {
       window.tradePoints?.close();
       window.candidateChart?.close();
@@ -469,14 +472,18 @@
     ];
     patch($('#greedyMetrics'), metrics.map(([label, value, change]) =>
       `<div data-k="${label}"><span>${label}（元）</span>
-        <b class="${change ? cls(value) : ''}">${greedyNum(value, change ? signed : yuan)}</b></div>`));
+        <b class="${change ? cls(value) : ''}">${greedyNum(value, change ? signed : yuan)}</b>
+        ${label === '累计盈亏' && g.initial > 0 && Number.isFinite(value)
+          ? `<strong class="${cls(value)}">${gjPercent(value / g.initial)}</strong>` : ''}</div>`));
     patch($('#greedyState'), `<b>${esc(g.status || '等待更新')}</b>
       ${g.position ? `<span>持有 ${greedyStock(g.position)}</span>` : ''}
       <span>${esc(g.reason)}</span>${greedyPick(g)}`);
+    if (S.openGreedy) openGreedy();
     if ($('#greedyDetails').open) greedyDetails(g);
   }
 
   function greedyDetails(g) {
+    showJourney(g);
     const p = g.position;
     const outcome = g.closed > 0 && Number.isFinite(g.wins)
       ? `已平仓 ${g.closed} 轮 · ${g.wins} 胜 · 模拟成交胜率 ${(100 * g.wins / g.closed).toFixed(2)}%`
@@ -519,6 +526,344 @@
         <td>${greedyNum(f.amount, yuan)}</td><td><b class="${cls(f.pnl)}">${greedyNum(f.pnl, signed)}</b></td>
         <td>${esc(f.reason)}</td></tr>`) : '<tr><td class="empty" colspan="8">暂无成交</td></tr>');
   }
+
+  // 贪心模拟只持有一只股票。用真实成交配对，按账户权益和本轮实投分别计收益。
+  const gj = {mode:'return', selected:null, key:'', at:0, history:null, request:null, error:''};
+  const gjPercent = n => greedyNum(n, v => (v > 0 ? '+' : '') + (100 * v).toFixed(2) + '%');
+  const gjFees = f => f ? f.fee + f.stamp + f.impact : 0;
+  const gjMoney = v => greedyNum(v, n => signed(n) + ' 元');
+  function entryFromReason(text) {
+    // 老记录仅使用成交时写下的数值，不用今天的模型重算。
+    const number = re => {
+      const s = re.exec(text)?.[1];
+      return s == null ? null : Number(s);
+    };
+    const rate = number(/预估胜率\s*([\d.]+)%/);
+    const daily = number(/日均净期望\s*([+-]?[\d.]+)%/);
+    return {agent:text.split(' · ')[0], temperature:number(/市场温度\s*([\d.]+)%/),
+      strength:number(/选股强度\s*(\d+)/), score:number(/综合分\s*([+-]?[\d.]+)/),
+      rate_bp:rate == null ? null : rate * 100, expected_days:number(/预计持有\s*([\d.]+)/),
+      daily_bp:daily == null ? null : daily * 100, trades:number(/参考\s*(\d+)\s*轮/)};
+  }
+
+  function greedyRounds(g, history) {
+    const fills = history?.fills || [...(g.fills || [])].reverse();
+    const rounds = [];
+    for (let i = 0; i < fills.length; ++i) {
+      const buy = fills[i];
+      if (buy.side !== '买入') continue;
+      const sell = fills[i+1];
+      if (sell && (sell.side !== '卖出' || sell.id !== buy.id + 1 ||
+          sell.code !== buy.code || sell.qty !== buy.qty)) continue;
+      const pos = !sell && g.position?.code === buy.code && g.position.buy_ts === buy.ts ? g.position : null;
+      if (!sell && !pos) continue;
+      const entry = history?.entries?.[buy.id], fee = gjFees(buy), cost = buy.amount + fee;
+      const pnl = sell ? sell.pnl : pos.unrealized, equity = sell ? sell.cash : g.equity;
+      if (!Number.isFinite(pnl) || !Number.isFinite(equity) || !(cost > 0)) continue;
+      const pick = {...entryFromReason(buy.reason || ''), ...entry?.pick, ...pos};
+      rounds.push({id:buy.id, n:(buy.id + 1) / 2, buy, sell, pos, entry, pick, equity, cost, pnl,
+        fee:fee + gjFees(sell), rate:pnl / cost, total:(equity - g.initial) / g.initial});
+    }
+    return rounds;
+  }
+
+  function gjChart(g, rows, selected) {
+    const net = gj.mode === 'net';
+    const fmt = net ? gjMoney : gjPercent;
+    const graph = $('#gjGraph');
+    if (!rows.length) {
+      patch(graph, '<p>首次买入后，将从初始本金开始记录每轮的收益变化。</p>');
+      patchText($('#gjLegend'), '');
+      return;
+    }
+    const ix = rows.indexOf(selected);
+    const begin = Math.max(0, Math.min(ix - 6, rows.length - 14));
+    const visible = rows.slice(begin, begin + 14);
+    const first = visible[0];
+    const dots = visible.map(r => ({r, val:net ? r.pnl : r.total, label:'第' + r.n + '轮'}));
+    if (!net) dots.unshift({val:(first.equity - first.pnl - g.initial) / g.initial,
+      label:first.n === 1 ? '本金' : '期初'});
+    const vs = dots.map(d => d.val);
+    const high = Math.max(0,...vs), low = Math.min(0,...vs);
+    const pad = (high - low || (net ? 100 : .01)) * .16;
+    const y = n => (high + pad - n) * 100 / (high - low + 2 * pad);
+    const x = i => net ? (i+.5)*100/dots.length : i*100/(dots.length-1);
+    const line = dots.filter(d => !d.r?.pos).map((d,i) => x(i)+','+y(d.val)).join(' ');
+    const last = dots.length - 1;
+    const live = dots[last].r?.pos;
+    const mark = (i,d) => `${x(i)},${y(d.val)}`;
+    const axis = [high,low].filter((v,i,a) => i === a.indexOf(v));
+    const height = n => Math.abs(y(n)-y(0));
+    const svg = net ? '' : `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <polyline points="${line}" fill="none" stroke="var(--violet)" stroke-width="3" vector-effect="non-scaling-stroke"/>
+      ${live ? `<polyline points="${mark(last-1,dots[last-1])} ${mark(last,dots[last])}" fill="none" stroke="var(--cyan)" stroke-width="2.5" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>` : ''}
+      </svg>`;
+    patch(graph, `<div class="gj-grid" role="group" aria-label="${net ? '逐轮净盈亏' : '累计收益率'}">
+      ${axis.map(v => `<span class="gj-axis" style="top:${y(v)}%">${net ? yuan(v) : gjPercent(v)}</span>`).join('')}
+      <i class="gj-zero" style="top:${y(0)}%"></i>${svg}
+      ${dots.map((d,i) => {
+        const r = d.r, active = r === selected;
+        const label = `${d.label} ${r?.buy.name || ''} ${r?.pos ? '浮动' : ''}${fmt(d.val)}`;
+        const point = `left:${x(i)}%;top:${y(d.val)}%`;
+        const tick = (i === 0 || i === last || (active && (last < 6 || (i > 1 && i < last-1))) || last < 4);
+        return `${net ? `<i class="gj-bar ${cls(d.val)}" style="left:${x(i)}%;top:${Math.min(y(0),y(d.val))}%;height:${height(d.val)}%;width:${Math.min(12,56/dots.length)}%"></i>` : ''}
+          ${r ? `<button class="gj-dot${r.pos ? ' live' : ''}" type="button" data-gj-id="${r.id}" style="${point}" aria-pressed="${active}" aria-label="${esc(label)}" title="${esc(label)}"></button>` :
+            `<i class="gj-origin" style="${point}"></i>`}
+          ${tick ? `<span class="gj-tick" style="left:${x(i)}%">${d.label}</span>` : ''}`;
+      }).join('')}
+    </div>`);
+    patch($('#gjLegend'), `<span>${net ? '每轮均已扣费' : '按轮次连接平仓权益'}${live ? (net ? ' · 青色点为浮动' : ' · 虚线含持仓浮动') : ''}</span>
+      <b class="${cls(net ? selected.pnl : selected.total)}">第 ${selected.n} 轮 · ${fmt(net ? selected.pnl : selected.total)}</b>`);
+  }
+
+  function gjStats(g, rows, history) {
+    const closed = rows.filter(r => r.sell);
+    const open = g.position ? g.position.unrealized : 0;
+    const full = closed.length === g.closed && rows.length === g.closed + (g.position ? 1 : 0);
+    const fees = full ? rows.reduce((n,r) => n+r.fee, 0) : null;
+    const wins = g.closed > 0 ? (100*g.wins/g.closed).toFixed(1) + '%' : '—';
+    const realised = g.pnl - open;
+    patchText($('#gjCount'), `已平仓 ${g.closed || 0} 轮 · ${g.wins || 0} 胜`);
+    const stats = [['已实现', gjMoney(realised), realised], ['持仓浮动', gjMoney(open), open],
+      ['平仓胜率', wins], ['每轮平均净收益', g.closed ? gjMoney(realised / g.closed) : '—'],
+      ['费用已扣', greedyNum(fees, n => yuan(n) + ' 元')], ['最大回撤', greedyNum(history?.max_dd_bp, bp)]];
+    patch($('#gjOutcomes'), stats.map(([k,v,n]) =>
+      `<div><span>${k}</span><b class="${n == null ? '' : cls(n)}">${v}</b></div>`));
+    const note = !g.closed ? '平仓后统计胜率与每轮净收益。'
+      : g.closed === 1 ? '仅 1 轮已平仓，尚不能判断效果是否稳定。'
+      : '胜率只统计已平仓轮次，持平计入分母。';
+    patchText($('#gjNote'), note + (history?.peak != null ? ' 盘中最高权益 ' + yuan(history.peak) + ' 元，回撤取盘中记录。' : ''));
+  }
+  function gjDecision(row) {
+    const e = row.entry, p = row.pick, other = e?.alternatives?.[0];
+    if (!e?.eligible) return '仅展示成交时记录的依据，暂无入场候选快照。';
+    if (e.eligible === 1) return '当时只有 1 只符合条件的股票。';
+    if (!other) return `当时有 ${e.eligible} 只符合条件的股票。`;
+    const compare = [['daily_bp','日均期望更高'], ['rate_bp','校准胜率更高'],
+      ['score','综合分更高'], ['rank','推荐顺位更靠前'], ['code','按股票代码排序在前']];
+    const diff = compare.find(([k]) => p[k] !== other[k]);
+    const why = diff ? (diff[0] === 'daily_bp' ? diff[1] : '日均期望相同，' + diff[1]) : '按入场时的排序取首位';
+    return `当时 ${e.eligible} 只可买，和第二名 ${esc(other.code)} 相比，${why}。`;
+  }
+
+  function gjReview(g, r) {
+    if (!r) {
+      patch($('#gjReview'), '<p>暂无可配对的交易。首轮成交后可回看选股依据和资金变化。</p>');
+      return;
+    }
+    const {buy:b, sell:s, pos, pick:p, entry:e} = r;
+    const label = s ? '已平仓' : '持仓中';
+    const when = f => f.ts ? bj(f.ts) : esc(f.day);
+    const days = s ? e?.days : pos?.holding_days > 0 ? pos.holding_days - 1 : null;
+    const actual = s ? '实际' : '截至当前';
+    const why = String(b.reason || '').split(' · ');
+    const reason = why.length >= 5 && /选股强度/.test(why[1]) ? why[why.length-1] : b.reason;
+    const vs = s && Number.isFinite(p.expected_bp)
+      ? ` · 较预期 ${(r.rate*10000 >= p.expected_bp ? '高 ' : '低 ') + Math.abs(r.rate*100 - p.expected_bp/100).toFixed(2)} 个百分点` : '';
+    const outcome = s ? `卖价 ${px(s.price)} 元 · 卖出费用 ${yuan(gjFees(s))} 元` :
+      `现价 ${greedyNum(pos.last, px)} 元 · 市值 ${yuan(pos.value)} 元`;
+    const other = (e?.alternatives || []).map((a,i) =>
+      `<span>${i+2}. ${esc(a.name || a.code)} · ${esc(a.agent || a.agent_id)} · 日均 ${greedyReturn(a.daily_bp)}</span>`).join('');
+    patch($('#gjReview'), `<div class="gj-title">
+      <span class="gj-round">第 ${r.n} 轮</span>${greedyStock(b)}
+      <span>${esc(p.agent || '—')} 推荐</span><span>${label}</span>
+      <strong class="${cls(r.pnl)}">${s ? '净收益' : '浮动盈亏'} ${gjMoney(r.pnl)}　${gjPercent(r.rate)}</strong>
+      </div>
+      <div class="gj-flow">
+       <div><b>入选依据</b>
+          <span>强度 ${greedyNum(p.strength)} · 入场温度 ${greedyHeat(e?.temperature ?? p.temperature)} · 综合分 ${greedyNum(p.score)}</span>
+          <span>${Number.isFinite(p.raw_rate_bp) ? '原始胜率 ' + bp(p.raw_rate_bp) + ' → 校准 ' : '预估胜率 '}${greedyNum(p.rate_bp,bp)}</span>
+          <span>日均期望 ${greedyReturn(p.daily_bp)} · 参考 ${greedyNum(p.trades)} 轮</span>
+          <small>${esc(reason)}</small>
+       </div>
+       <div><b>买入</b><time>${when(b)}</time>
+          <span>${px(b.price)} 元 × ${b.qty} 股 · 买入费用 ${yuan(gjFees(b))} 元</span>
+          <span>实投 ${yuan(r.cost)} 元 · 剩余 ${yuan(b.cash)} 元</span>
+          <small>预计跨 ${greedyNum(p.expected_days,n=>n.toFixed(2))} 个交易日 · 整轮期望 ${greedyReturn(p.expected_bp)}</small>
+       </div>
+       <div><b>${s ? '清仓' : '跟踪持仓'}</b><time>${s ? when(s) : g.ts ? bj(g.ts) : esc(g.day)}</time>
+          <span>${outcome}</span>
+          <span>${actual}${Number.isFinite(days) ? '跨 ' + days + ' 个交易日 · ' : ' · '}${s ? '清仓后' : '账户'}权益 ${yuan(r.equity)} 元</span>
+          <small>${esc(s ? s.reason : g.reason)}</small>
+       </div>
+      </div>
+      <div class="gj-verdict"><span>${gjDecision(r)}</span>${other}
+        <span>单票按含费实投计算${vs}。账户累计收益率 <b class="${cls(r.total)}">${gjPercent(r.total)}</b></span></div>`);
+  }
+
+  function gjTable(rows) {
+    const groups = new Map(), closed = rows.filter(r => r.sell);
+    for (const r of closed) {
+      const k = r.pick.agent || '来源未记录';
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(r);
+    }
+    function segment(title, list) {
+      if (!list.length) return '';
+      const pnl = list.reduce((n,r)=>n+r.pnl,0);
+      const rated = list.filter(r=>Number.isFinite(r.pick.rate_bp));
+      const estimated = rated.length === list.length ? bp(rated.reduce((n,r)=>n+r.pick.rate_bp,0)/rated.length) : '—';
+      const win = (100*list.filter(r=>r.pnl>0).length/list.length).toFixed(1)+'%';
+      return `<div><b>${esc(title)}</b>${list.length} 轮 · 平均预估胜率 ${estimated} · 实际 ${win} · <strong class="${cls(pnl)}">${gjMoney(pnl)}</strong></div>`;
+    }
+    patch($('#gjGroups'), segment('最近平仓',closed.slice(-5)) + segment('再前一组',closed.slice(-10,-5))
+      + [...groups].map(([name, list]) => segment(name,list)).join('') +
+      '<small>每组最多 5 轮，推荐来源按全部已平仓统计。单票净收益率以含费实投为分母，账户累计以初始本金为分母，持仓浮动未扣未来卖出费用。</small>');
+    patch($('#gjRounds'), [...rows].reverse().map(r=>`<tr data-k="${r.id}"><td><button type="button" data-gj-id="${r.id}">第${r.n}轮 · ${esc(r.buy.name)}</button></td>
+      <td>${esc(r.pick.agent)}</td><td>${esc(r.buy.day)} → ${r.sell ? esc(r.sell.day) : '持有中'}</td>
+      <td>${greedyNum(r.pick.rate_bp,bp)}</td><td>${greedyReturn(r.pick.expected_bp)}</td>
+      <td class="${cls(r.rate)}">${gjPercent(r.rate)}</td><td class="${cls(r.pnl)}">${r.sell ? '' : '浮动 '}${gjMoney(r.pnl)}</td>
+      <td class="${cls(r.total)}">${gjPercent(r.total)}</td></tr>`));
+  }
+
+  function showJourney(g) {
+    if (!$('#greedyJourney') || !g) return;
+    const seq = g.fills?.[0]?.id || 0, key = serviceKey(S.data)+'|'+seq;
+    if (key !== gj.key) {
+      gj.request?.abort();
+      Object.assign(gj,{key,at:0,history:null,request:null,error:''});
+    }
+    if (seq && S.data?.greedy_history && typeof fetch === 'function' && typeof AbortController !== 'undefined' &&
+        !gj.request && Date.now() - gj.at > 30000 && !document.hidden && S.view === 'main') {
+      const req = gj.request = new AbortController();
+      gj.at = Date.now();
+      readJson('/api/greedy-history','',req).then(({data})=>{
+        if (gj.request !== req || req.signal.aborted) return;
+        if (data?.seq === seq && Array.isArray(data.fills)) {
+          gj.history = data;
+          gj.error = '';
+        } else gj.error = '历史同步中';
+      }).catch(err=>{
+        if (gj.request === req && !req.signal.aborted) gj.error = err.status === 404 ? '当前使用成交摘要' : '历史暂不可用';
+      }).finally(()=>{
+        if (gj.request !== req) return;
+        gj.request = null;
+        if (!req.signal.aborted && $('#greedyDetails').open && S.view === 'main') showJourney(S.data?.greedy);
+      });
+    }
+    const rows = greedyRounds(g,gj.history);
+    const selected = rows.find(r=>r.id === gj.selected) || rows[rows.length-1];
+    const ix = rows.indexOf(selected);
+    const full = rows.length === g.closed + (g.position ? 1 : 0);
+    const status = gj.error || (gj.request && !gj.history ? '读取入场快照中' :
+      seq && !S.data?.greedy_history ? '成交摘要 · 新版后台启动后补充候选对照、回撤和分时' : '');
+    patchText($('#gjHistory'), [full ? `共 ${rows.length} 轮` : `仅显示最近 ${rows.length} 轮`,status].filter(Boolean).join(' · '));
+    $('#gjOlder').disabled = ix <= 0;
+    $('#gjNewer').disabled = $('#gjLatest').disabled = ix < 0 || ix === rows.length-1;
+    $('#gjMore').hidden = !rows.length;
+    gj.rows = rows;
+    gj.index = ix;
+    gjStats(g,rows,gj.history);
+    gjChart(g,rows,selected);
+    gjReview(g,selected);
+    traceLoad(g,selected);
+    if ($('#gjMore').open) gjTable(rows);
+  }
+
+  $('#greedyJourney')?.addEventListener('click', event => {
+    const btn = event.target.closest('button');
+    if (!btn || !gj.rows) return;
+    if (btn.dataset.gjMode) {
+      gj.mode = btn.dataset.gjMode;
+      for (const b of document.querySelectorAll('[data-gj-mode]'))
+        b.setAttribute('aria-pressed', String(b === btn));
+    } else if (btn.dataset.gjId) gj.selected = Number(btn.dataset.gjId);
+    else if (btn.id === 'gjLatest') gj.selected = null;
+    else gj.selected = gj.rows[gj.index + (btn.id === 'gjOlder' ? -1 : 1)]?.id;
+    showJourney(S.data?.greedy);
+    if (btn.closest('#gjRounds')) $('#gjReview').scrollIntoView({block:'center'});
+  });
+  $('#gjMore')?.addEventListener('toggle', () => {
+    if ($('#gjMore').open && gj.rows) gjTable(gj.rows);
+  });
+
+  // 成交点来自流水，中间点用持有期内的分钟价估算，不跨缺口、午休或隔夜连线。
+  const trace = {key:'', at:0, data:null, req:null, index:null, points:[]};
+  function traceCursor(i) {
+    const points = trace.points;
+    if (!points.length || !$('#gjSlider')) return;
+    i = Math.max(0,Math.min(i,points.length - 1));
+    const [ts,pnl] = points[i];
+    $('#gjPin').style.left = (i * 100 / (points.length - 1)) + '%';
+    $('#gjSlider').value = i;
+    const what = !i ? '买入' : i === points.length-1 ? trace.end : '浮动';
+    trace.index = i === points.length-1 ? null : i;
+    patchText($('#gjReading'), bj(ts) + ' · ' + what + ' ' + gjMoney(pnl));
+  }
+  function traceDraw(g,r,data) {
+    const end = r.sell?.ts || g.ts;
+    const mid = data.points.filter(([ts])=>ts>r.buy.ts && ts<end);
+    trace.end = r.sell ? '清仓' : '持仓';
+    const points = trace.points = [[r.buy.ts,-gjFees(r.buy)],...mid,[end,r.pnl]];
+    const values = points.map(p=>p[1]);
+    const hi = Math.max(0,...values), lo = Math.min(0,...values);
+    const x = i => (i * 100 / (points.length-1)).toFixed(3);
+    const y = v => (88 - 76 * (v-lo) / (hi-lo || 1)).toFixed(2);
+    const path = points.map(([ts,p],i)=>{
+      const span = i ? ts-points[i-1][0] : 0;
+      return (span > 0 && span <= (i===1 || i===points.length-1 ? 120 : 60) ? 'L' : 'M') + x(i)+','+y(p);
+    }).join(' ');
+    const limits = [...new Set([hi,lo])].map(v=>
+      `<span class="gj-axis" style="top:${y(v)}%">${yuan(v)}</span>`).join('');
+    const high = mid.length ? Math.max(...mid.map(p=>p[1])) : null;
+    const low = mid.length ? Math.min(...mid.map(p=>p[1])) : null;
+    const slider = `<input type="range" id="gjSlider" min="0" max="${points.length-1}" aria-label="逐点查看持仓盈亏" value="${points.length-1}">`;
+    patch($('#gjLine'), `<div class="gj-trace">
+      <div class="gj-readout"><b>第 ${r.n} 轮 · ${esc(r.buy.name)}</b>
+        ${mid.length ? `<span>分钟最高 ${gjMoney(high)}　最低 ${gjMoney(low)}</span>` : '<span>暂无区间分钟记录，仅列成交与末点</span>'}
+        <output id="gjReading" for="gjSlider"></output></div>
+      <div class="gj-grid gj-curve" id="gjTraceArea">
+        ${limits}<i class="gj-zero" style="top:${y(0)}%"></i>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <path d="${path}" stroke="var(--cyan)" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        </svg>
+        <i class="gj-pin" id="gjPin"></i>
+        <b class="gj-mark up" style="left:0;top:${y(values[0])}%">B</b>
+        <b class="gj-mark ${r.sell?'down':'live'}" style="left:100%;top:${y(r.pnl)}%">${r.sell?'S':'现'}</b>
+        <span class="gj-edge">${bj(r.buy.ts).slice(5,16)}</span><span class="gj-edge">${bj(end).slice(5,16)}</span>
+      </div>
+      ${slider}
+      <small>按采样顺序排列，可拖动逐点查看。中间 ${mid.length} 个点按分钟价估算浮盈，缺档不补线。买入扣买费，清仓点扣除双边费用。</small>
+    </div>`);
+    traceCursor(trace.index ?? points.length-1);
+  }
+  function traceLoad(g,r) {
+    const panel = $('#gjMinutes');
+    if (!panel) return;
+    panel.hidden = !r || !gj.history;
+    const key = r ? gj.key + '|' + r.id : '';
+    const active = g && !panel.hidden && panel.open && $('#greedyDetails').open && S.view === 'main' && !document.hidden;
+    if (key !== trace.key || !active) {
+      trace.req?.abort();
+      Object.assign(trace,{key,at:0,data:null,req:null,index:null,points:[]});
+    }
+    if (!active) return;
+    if (trace.data) traceDraw(g,r,trace.data);
+    if (trace.req || Date.now()-trace.at < (r.sell && trace.data ? 300000 : 30000)) return;
+    if (!trace.data) patch($('#gjLine'),'<p>正在读取持仓期间的分钟记录…</p>');
+    const req = trace.req = new AbortController();
+    trace.at = Date.now();
+    readJson('/api/greedy-path?buy='+r.id,'',req).then(({data})=>{
+      if (trace.req !== req || req.signal.aborted) return;
+      if (data?.id !== r.id || data.code !== r.buy.code || data.buy_ts !== r.buy.ts ||
+          data.sell_ts !== (r.sell?.ts ?? null) || !Array.isArray(data.points)) throw Error('stale');
+      trace.data = data;
+      traceDraw(S.data.greedy,gj.rows[gj.index],data);
+    }).catch(()=>{
+      if (trace.req === req && !req.signal.aborted && !trace.data)
+        patch($('#gjLine'),'<p>分时记录暂不可用，收起后重新展开可重试。</p>');
+    }).finally(()=>{if (trace.req === req) trace.req=null;});
+  }
+  $('#gjMinutes')?.addEventListener('toggle',()=>{
+    if (gj.rows) traceLoad(S.data?.greedy,gj.rows[gj.index]);
+  });
+  $('#gjLine')?.addEventListener('input',event=>{
+    if (event.target.id === 'gjSlider') traceCursor(+event.target.value);
+  });
+  $('#gjLine')?.addEventListener('pointermove',event=>{
+    const box = event.target.closest('#gjTraceArea')?.getBoundingClientRect();
+    if (box?.width) traceCursor(Math.round((event.clientX-box.left)/box.width*(trace.points.length-1)));
+  });
 
   // ---------- SVG ----------
   const sparks = [];
@@ -2021,14 +2366,21 @@
     if (action) loadHistory(action.dataset.pager);
   });
   $('#navMain').addEventListener('click', () => go('#/'));
-  $('#navGreedy')?.addEventListener('click', () => {
+  function openGreedy() {
     if (S.view !== 'main' || !S.data?.greedy) return;
+    S.openGreedy = false;
     $('#greedyDetails').open = true;
     $('#greedyToggle').focus({preventScroll: true});
     $('#panel-greedy').scrollIntoView({block: 'start'});
-  });
+  }
+  function pauseJourney() {
+    if (gj.request) { gj.request.abort(); gj.request = null; gj.at = 0; }
+    traceLoad(null,null);
+  }
+  $('#navGreedy')?.addEventListener('click', openGreedy);
   $('#greedyDetails')?.addEventListener('toggle', () => {
     if ($('#greedyDetails').open && S.data?.greedy) greedyDetails(S.data.greedy);
+    else pauseJourney();
   });
   $('#navAgents').addEventListener('click', e => {
     const b = e.target.closest('.nav-chip'); if (b) go('#/agent/' + encodeURIComponent(b.dataset.id));
@@ -2112,8 +2464,10 @@
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
+      if (S.view === 'main' && $('#greedyDetails')?.open && S.data?.greedy) showJourney(S.data.greedy);
       S.nextAt = 0; S.nextDetailAt = 0; tickPoll();
     } else {
+      pauseJourney();
       clearTimeout(S.routeTimer);
       cancelRequest('pollRequest'); cancelRequest('detailRequest');
     }
