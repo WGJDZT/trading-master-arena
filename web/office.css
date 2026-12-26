@@ -31,7 +31,7 @@ body.in-office>.aurora,body.in-office::before,body.in-office>.topbar,body.in-off
   radial-gradient(ellipse 75% 82% at 50% 48%,transparent 51%,#07142b3d)}
 .of-glass{
   border:1px solid #b2cae243;border-radius:17px;box-shadow:0 9px 26px #06142b35,inset 0 1px #ffffff0b;
-  background:linear-gradient(120deg,#122338f2,#102033ea);backdrop-filter:blur(14px)
+  background:linear-gradient(120deg,#122338f7,#102033f1)
 }
 #viewOffice button.of-glass{background:linear-gradient(120deg,#122338f2,#102033ea);border:1px solid #b2cae243}
 .of-loading{display:flex;align-items:center;justify-content:center;gap:15px;z-index:2;background:#091829e8}
@@ -382,3 +382,69 @@ body.in-office>.aurora,body.in-office::before,body.in-office>.topbar,body.in-off
   #viewOffice .of-panelhead svg{width:1.14em}
   #viewOffice .of-tabs{padding-inline:.22rem}
 }
+
+/* 依照工位面板的实际边界放置对话，给表情、双手和电脑留出空间。 */
+#ofSpeech{
+  position:absolute;left:calc(var(--box-w)/2);bottom:calc(var(--box-b) + clamp(14px,5.8vh,74px));
+  transform:translateX(-50%);width:min(39rem,calc(var(--box-w) - 36px));user-select:text;
+  background:linear-gradient(117deg,#12263afb,#102032f7);border:1px solid #cfe5f45c;
+  border-top:2px solid var(--person);box-shadow:0 8px 28px #05112550,inset 0 1px #ffffff0b;
+  padding:.8rem 1.13rem 1rem;border-radius:18px;line-height:1.55;
+}
+#ofSpeech:not(.of-inline)::before{
+  content:"";position:absolute;top:-10px;left:37%;width:15px;height:15px;background:#13263a;
+  border:solid var(--person);border-width:2px 0 0 2px;transform:rotate(45deg)
+}
+.of-bubble-head{display:flex;align-items:center;gap:.5rem;color:var(--ogold);line-height:1.3}
+.of-bubble-head b{font-size:1.05rem;white-space:nowrap}
+.of-bubble-head span{color:var(--oaqua);background:#194551;padding:3px 7px;border-radius:6px;font-size:.83rem}
+.of-bubble-head small{margin-left:auto;color:#cadbeb;font-size:.85rem}
+#viewOffice .of-bubble-head button{width:1.96rem;height:1.89rem;display:grid;place-items:center;
+  color:#c7d9e6;border-radius:7px;flex:none}
+#viewOffice .of-bubble-head button:hover{background:#bedcf018;color:var(--ogold)}
+#viewOffice .of-bubble-head button[aria-pressed=true]{color:var(--oaqua)}
+.of-line-text{font-size:clamp(1rem,1.25vw,1.21rem);line-height:1.62;margin-top:.26em;text-wrap:pretty}
+.of-bars{display:flex;align-items:center;gap:3px;height:1.2rem}
+.of-bars i{display:block;background:currentColor;height:.34rem;width:3px;border-radius:2px}
+.of-bars :nth-child(2){height:1em}
+.of-bars :nth-child(3){height:.74em}
+#ofSpeech.talking .of-bars i{animation:of-voice .47s ease-in-out infinite alternate}
+#ofSpeech.talking .of-bars :nth-child(2){animation-delay:-.26s}
+#ofSpeech.talking .of-bars :nth-child(3){animation-delay:-.15s}
+#ofSpeech.talking .of-bars :nth-child(4){animation-delay:-.39s}
+@keyframes of-voice{from{transform:scaleY(.56)}to{transform:scaleY(1.53)}}
+#ofSpeech.of-inline{position:relative;inset:auto;transform:none;width:100%;margin-bottom:.6rem}
+#viewOffice .of-speaking{width:min(33rem,calc(100vw - 25px));border-color:#ffda9385}
+#viewOffice .of-speaking strong{-webkit-line-clamp:3;line-height:1.5}
+#viewOffice .of-speaking small{white-space:nowrap}
+#viewOffice .of-replay{display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:space-between;
+  margin-top:.5rem;border-top:1px solid var(--oline);padding-top:.43rem}
+#viewOffice .of-replay button{margin-left:auto;color:var(--ogold);display:inline-flex;align-items:center;
+  gap:.25em;padding:.27rem .56rem;border-radius:7px;background:#d4ab5b1c;white-space:nowrap}
+#viewOffice .of-replay button:hover{background:#dbac5b36}
+#viewOffice .of-replay span{color:var(--osub);font-size:.84rem}
+#viewOffice .of-replay svg{width:1.02em}
+.of-trait{font-size:.85rem;margin-left:.5rem;color:var(--oaqua)}
+@container (max-width:465px){#viewOffice .of-trait{display:none}}
+@media(max-width:1050px),(max-height:685px){
+  #ofSpeech{padding:.48rem .8rem .62rem;bottom:calc(var(--box-b) + 12px);width:calc(var(--box-w) - 22px)}
+  .of-bubble-head{gap:.4rem}
+  .of-bubble-head span{font-size:.77rem}
+  .of-bubble-head b{font-size:.94rem}
+  .of-line-text{font-size:.95rem;margin-top:.15em}
+  .of-bubble-head small{font-size:.79rem}
+}
+#ofSpeech.of-small:not(.of-inline){bottom:calc(var(--box-b) + 6px)}
+#ofSpeech.of-small{padding:.27rem .61rem .45rem;border-radius:12px}
+#ofSpeech.of-small .of-bubble-head{gap:5px}
+#ofSpeech.of-small .of-bars{display:none}
+#ofSpeech.of-small .of-bubble-head small{font-size:.76rem}
+#ofSpeech.of-small .of-line-text{font-size:.88rem;line-height:1.39;margin-top:0}
+#ofSpeech.of-small .of-bubble-head button{width:1.6rem;height:1.7rem}
+@media(max-width:415px),(max-height:460px){
+  #ofSpeech .of-bubble-head.of-stamped span{display:none}
+  #viewOffice .of-foot:has([data-report]){gap:2px;justify-content:space-between}
+  #viewOffice .of-foot:has([data-report]) :is(a,button){padding-inline:2px;font-size:min(.88rem,4cqi)}
+  #viewOffice .of-foot:has([data-report]) svg{width:1em}
+}
+@media(prefers-reduced-motion:reduce){#ofSpeech.talking .of-bars i{animation:none}}

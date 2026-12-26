@@ -1,4 +1,4 @@
-import {ID, unit, sunMatrix, Mesh} from './office-model.js';
+import {ID, unit, sunMatrix, Mesh, JOINTS} from './office-model.js';
 
 const skyVertex = `#version 300 es
 out vec2 grid;
@@ -40,14 +40,18 @@ layout(location=2) in vec3 paint;
 layout(location=3) in vec2 tex;
 layout(location=4) in float type;
 uniform mat4 camera, model, lightMatrix;
+uniform mat4 joints[${JOINTS}];
 out vec3 rgb, world, n, sunCoord;
 out vec2 uv;
 flat out int mat;
 void main(){
-  vec4 p=model*vec4(pos,1.);
-  world=p.xyz; n=mat3(model)*normal; uv=tex;
+  int code=int(type+.5);
+  mat4 transform=model;
+  if(code>=16) transform=joints[(code>>4)-1];
+  vec4 p=transform*vec4(pos,1.);
+  world=p.xyz; n=mat3(transform)*normal; uv=tex;
   sunCoord=(lightMatrix*vec4(p.xyz+n*.013,1.)).xyz*.5+.5;
-  rgb=paint; mat=int(type+.5);
+  rgb=paint; mat=code&15;
   gl_Position=camera*p;
 }`;
 const pixel = `#version 300 es
@@ -176,12 +180,12 @@ function program(gl,vs,fs,names) {
 }
 
 export function renderer(canvas,quality) {
-  const gl=canvas.getContext('webgl2',{alpha:false,antialias:quality!=='low',depth:true,
+  const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:true,
     stencil:false,preserveDrawingBuffer:false,powerPreference:'low-power'});
   if (!gl) throw Error('当前环境未提供 WebGL 2');
   const sky=program(gl,skyVertex,skyPixel,'right up back lens night');
   const depth=program(gl,depthVertex,depthPixel,'model lightMatrix');
-  const lit=program(gl,vertex,pixel,'model camera eye night sun lightMatrix screen shadows texel');
+  const lit=program(gl,vertex,pixel,'model camera eye night sun lightMatrix screen shadows texel joints');
   const sun=unit([-.84,1.02,-.54]), matrix=sunMatrix(sun);
   const groups=[], buffers=[];
   const size=quality==='low'?1024:2048;
@@ -238,13 +242,25 @@ export function renderer(canvas,quality) {
 
   function draw(g,program) {
     gl.bindVertexArray(g.vao);
+    if(g.bones)gl.uniformMatrix4fv(program.joints,false,g.bones);
     gl.uniformMatrix4fv(program.model,false,g.model);
     gl.drawElements(gl.TRIANGLES,g.count,gl.UNSIGNED_INT,0);
   }
-  function upload(surface) {
+  function upload(surface,regions) {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D,atlas);
-    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,surface);
+    // 单个工位变动时仅更新相关屏幕。大批变动合并上传，避免过多的小块复制。
+    if (!regions || regions.length>7) {
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,surface);
+    } else {
+      for (const [x,y,w,h] of regions) {
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,x);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS,y);
+        gl.texSubImage2D(gl.TEXTURE_2D,0,x,y,w,h,gl.RGBA,gl.UNSIGNED_BYTE,surface);
+      }
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,0);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS,0);
+    }
     gl.generateMipmap(gl.TEXTURE_2D);
   }
   // 固定光源与静态家具只烘焙一次；人物另用随脚步移动的接触阴影。
@@ -263,10 +279,9 @@ export function renderer(canvas,quality) {
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     gl.bindVertexArray(null);
   }
-  function paint(cam,night,cheap) {
-    gl.viewport(0,0,canvas.width,canvas.height);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
-    gl.disable(gl.DEPTH_TEST);
+  // 天空只填充还没有写入深度的像素，避免整屏重复着色。
+  function horizon(cam,night) {
+    gl.depthFunc(gl.LEQUAL);
     gl.useProgram(sky.id);
     gl.uniform3fv(sky.right,cam.side);
     gl.uniform3fv(sky.up,cam.up);
@@ -275,6 +290,11 @@ export function renderer(canvas,quality) {
     gl.uniform1f(sky.night,night);
     gl.drawArrays(gl.TRIANGLES,0,3);
 
+    gl.depthFunc(gl.LESS);
+  }
+  function paint(cam,night,cheap) {
+    gl.viewport(0,0,canvas.width,canvas.height);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.useProgram(lit.id);
     gl.uniformMatrix4fv(lit.camera,false,cam.vp);
@@ -286,9 +306,11 @@ export function renderer(canvas,quality) {
     gl.uniform1i(lit.shadows,1);
     gl.uniform1f(lit.texel,depthReady && !cheap ? 1/size : 0);
     for (const g of groups) if (g.shown && !g.alpha) draw(g,lit);
+    gl.depthMask(false);
+    horizon(cam,night);
+    gl.useProgram(lit.id);
     gl.enable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
-    gl.depthMask(false);
     for (const g of groups) if (g.shown && g.alpha) draw(g,lit);
     gl.depthMask(true);
     gl.enable(gl.CULL_FACE);

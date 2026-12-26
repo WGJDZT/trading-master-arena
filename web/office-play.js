@@ -82,6 +82,15 @@ function frame(s,w,h,panel) {
     return {x:p.x,y:1.733+p.moving*Math.sin(p.stride*2)*.025,z:p.z,yaw:s.yaw,
       pitch:s.pitch,length:.036,fov:clamp(1.04/Math.min(1,ratio),1.04,1.38),shift:0,lift:0};
   }
+  // 停在桌前时从肩侧看员工。保持行走朝向不变，拖动或缩放立即把镜头还给用户。
+  if(s.listening && s.nearDesk!=null) {
+    if(s.orbit)return s.orbit;
+    const d=places[s.nearDesk],x=d.x+.407*d.side,z=d.z-.846;
+    const dx=p.x-x,dz=p.z-z;
+    const yaw=clamp(Math.atan2(dx,dz)+.64*d.side,-1.29,1.29);
+    return {x:x+dx*.27,y:1.21,z:z+dz*.27,yaw,pitch:.32,
+      length:Math.max(5.32,Math.hypot(dx,dz)*1.68),fov:clamp(.85/Math.sqrt(ratio),.85,1.32),shift:0,lift:.045};
+  }
   const len=s.zoom;
   const ahead=len*.246;
   return {x:p.x-ahead*Math.sin(s.yaw),y:1.13,z:p.z-ahead*Math.cos(s.yaw),yaw:s.yaw,
@@ -95,7 +104,7 @@ export function view(s,w,h,panel,dt) {
   for(const k in wanted){
     const a=target[k], diff=k==='yaw' ? shortAngle(wanted[k]-a) : wanted[k]-a;
     if (Math.abs(diff)>.00045 && !s.reduced) {
-      const speed=s.mode==='first' || s.dragging ? 29 : 9;
+      const speed=s.mode==='first' || s.dragging ? 29 : s.listening?6.4:9;
       target[k]+=diff*(1-Math.exp(-dt*speed));
       changing=true;
     } else target[k]=wanted[k];

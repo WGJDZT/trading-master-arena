@@ -74,7 +74,8 @@ export function pins(layer) {
       const r=p.i<12 ? data?.rows[p.i] : null;
       const dest=s.destination===p.i;
       if (!show || (!map && !dest && (p.i>=12 || s.hiddenDesks.has(p.i))) || (p.i<12 && !r)){
-        b.hidden=true;continue;
+        if (!b.hidden) b.hidden=true;
+        continue;
       }
       let q;
       if (s.flat) {
@@ -85,7 +86,8 @@ export function pins(layer) {
         q=cam.project(p.x+(seat&&!map?.23*p.side:0),map?(seat?1.912:2.36):2.456,p.z+(seat?-.67:0));
       }
       if (!q || q.x<10 || q.x>w-10 || q.y<54 || q.y>h-65 || (!map && q.w>21)) {
-        b.hidden=true;continue;
+        if (!b.hidden) b.hidden=true;
+        continue;
       }
       list.push({q,p,pin,r,dest});
     }
@@ -106,7 +108,7 @@ export function pins(layer) {
       const x=Math.round(clamp(q.x+offset,wide/2,w-wide/2)),y=Math.round(q.y);
       const collision=!map && !dest && (y-high<74 || occupied.some(v=>
         Math.abs(x-v.x)<(v.w+wide)/2 && y>v.y-v.h-3 && y-high<v.y+3));
-      if(collision){b.hidden=true;continue;}
+      if(collision){if(!b.hidden)b.hidden=true;continue;}
       occupied.push({x,y,w:wide,h:high});
       const label=r?.name || p.name;
       const star=s.stars.has(r?.id);

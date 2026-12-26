@@ -8,21 +8,20 @@ export const cross = (a,b) => [
   a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]
 ];
 export const dot = (a,b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
-export function mul(a,b) {
-  const c = new Float32Array(16);
+export function mul(a,b,c=new Float32Array(16)) {
   for (let i=0;i<16;i+=4) for (let j=0;j<4;j++) {
     c[i+j]=a[j]*b[i]+a[j+4]*b[i+1]+a[j+8]*b[i+2]+a[j+12]*b[i+3];
   }
   return c;
 }
-export function pose(x=0,y=0,z=0,yaw=0,pitch=0,roll=0) {
+export function pose(x=0,y=0,z=0,yaw=0,pitch=0,roll=0,m=new Float32Array(16)) {
   const a=Math.cos(yaw), b=Math.sin(yaw), c=Math.cos(pitch), d=Math.sin(pitch);
   const e=Math.cos(roll), f=Math.sin(roll);
-  return new Float32Array([
-    a*e+b*d*f, c*f, a*d*f-b*e, 0,
-    b*d*e-a*f, c*e, a*d*e+b*f, 0,
-    b*c, -d, a*c, 0, x,y,z,1
-  ]);
+  m[0]=a*e+b*d*f;m[1]=c*f;m[2]=a*d*f-b*e;m[3]=0;
+  m[4]=b*d*e-a*f;m[5]=c*e;m[6]=a*d*e+b*f;m[7]=0;
+  m[8]=b*c;m[9]=-d;m[10]=a*c;m[11]=0;
+  m[12]=x;m[13]=y;m[14]=z;m[15]=1;
+  return m;
 }
 
 function view(eye,side,up,back) {
@@ -74,6 +73,7 @@ export function camera(x,y,z,yaw,pitch,length,fov,width,height,shift=0,lift=0) {
 
 export const MAT = {solid:0, lamp:1, sign:2, rug:3, wood:4, metal:5, shade:6, glass:7,
   tower:8, floor:9, fabric:10, road:11, print:12, halo:13};
+export const JOINTS=22;
 const palette=new Map();
 function rgb(s) {
   if (palette.has(s)) return palette.get(s);
@@ -90,13 +90,21 @@ export class Mesh {
     this.coords=[];
     this.indices=[];
     this.transform=ID;
+    this.part=0;
   }
   get count(){return this.coords.length/12;}
   vertex(x,y,z,nx,ny,nz,color,u,v,material) {
     const m=this.transform;
     this.coords.push(m[0]*x+m[4]*y+m[8]*z+m[12], m[1]*x+m[5]*y+m[9]*z+m[13], m[2]*x+m[6]*y+m[10]*z+m[14],
       m[0]*nx+m[4]*ny+m[8]*nz, m[1]*nx+m[5]*ny+m[9]*nz, m[2]*nx+m[6]*ny+m[10]*nz,
-      color[0],color[1],color[2],u,v,material);
+      color[0],color[1],color[2],u,v,material+this.part);
+  }
+  // 材质低四位保持不变，人物关节号写到同一顶点属性的高位。
+  joint(i,draw) {
+    const prev=this.part;
+    this.part=(i+1)*16;
+    draw(this);
+    this.part=prev;
   }
   local(matrix, draw) {
     const old=this.transform;

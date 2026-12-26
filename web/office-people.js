@@ -1,6 +1,6 @@
 /* 原创桌面公仔。头、躯干、上肢和步态按各自的局部关节变换。 */
-import {pose,mul,MAT} from './office-model.js';
-import {desks,clamp,distance} from './office-floor.js';
+import {pose,mul,MAT,JOINTS} from './office-model.js';
+import {puppeteer} from './office-motion.js';
 
 const metal=MAT.metal, cloth=MAT.fabric;
 const noir='#18213a', white='#fff6e5', brass='#e9b461', black='#161f2f';
@@ -89,13 +89,15 @@ function face(g,i) {
   for (const s of [-1,1]) {
     g.oval(s*.412,-.058,-.007,.066,.101,.073,skin,10,8);
     g.oval(s*.427,-.06,.035,.035,.057,.04,'#e79276',8,6);
-    g.oval(s*.159,-.032,.344,.039,.062,.023,'#241f2a',10,8);
-    g.oval(s*.159-.008,-.011,.366,.012,.015,.006,white,7,5,MAT.lamp);
-    g.at(s*.154,.083,.339,s*.28,b=>b.oval(0,0,0,.069,.017,.016,h,10,6),0,s*(i===12?.21:-.11));
+    if (i===12) {
+      g.oval(s*.159,-.032,.344,.039,.062,.023,'#241f2a',10,8);
+      g.oval(s*.159-.008,-.011,.366,.012,.015,.006,white,7,5,MAT.lamp);
+      g.at(s*.154,.083,.339,s*.28,b=>b.oval(0,0,0,.069,.017,.016,h,10,6),0,s*.21);
+    }
     g.at(s*.242,-.111,.29,s*.6,b=>b.oval(0,0,0,.064,.022,.008,'#eb907a',10,5));
   }
   g.oval(0,-.089,.361,.033,.025,.018,'#ee9e77',10,7);
-  for(const s of [-1,1]) g.rod([0,-.17,.34],[s*.059,-.149,.339],.009,'#703b36',6,.0,.006);
+  if (i===12) for(const s of [-1,1]) g.rod([0,-.17,.34],[s*.059,-.149,.339],.009,'#703b36',6,0,.006);
   haircut(g,i,h);
   if ([2,4,9,11,12].includes(i)) glasses(g,i===12||i===9?brass:black);
   if (i===8) {
@@ -135,38 +137,67 @@ function seated(g,i) {
     g.box(s*.158,-.076,.178,.234,.216,.596,noir,.082);
     g.box(s*.158,-.283,.408,.194,.452,.202,noir,.068);
     g.box(s*.158,-.568,.486,.207,.14,.346,white,.055);
-    g.rod([s*.265,.388,0],[s*.372,.169,.236],.117,jackets[i],10,cloth,.102);
-    g.oval(s*.364,.177,.232,.101,.107,.101,jackets[i]);
   }
 }
-function forearms(g,i){
-  for (const s of [-1,1]) {
-    g.rod([s*.372,0,0],[s*.225,.036,.315],.099,jackets[i],10,cloth,.071);
-    g.oval(s*.212,.04,.373,.084,.065,.103,skins[i%skins.length]);
+// 一名员工共用一份静态网格和一次绘制。每帧只更新关节矩阵。
+function figure(g,i) {
+  g.joint(0,b=>seated(b,i));
+  g.joint(1,b=>face(b,i));
+  g.joint(8,b=>{
+    b.oval(0,0,0,.061,.054,.012,'#53222d',12,8);
+    b.oval(0,-.027,.01,.038,.019,.004,'#f1807a',10,6);
+  });
+  // 亏损时滑落的小汗珠，隐藏时在头部内部。
+  g.joint(21,b=>{
+    b.oval(0,-.017,0,.039,.044,.028,'#62cdec',9,6,MAT.lamp);
+    b.cylinder(0,.018,0,.038,.004,.076,'#62cdec',10,MAT.lamp);
+    b.oval(-.012,-.012,.025,.009,.015,.005,white,7,5,MAT.lamp);
+  });
+  for(let j=0;j<2;j++) {
+    const s=j*2-1, skin=skins[i%skins.length];
+    g.joint(2+j,b=>{
+      b.oval(0,0,0,.04,.064,.023,'#211c2c',10,8);
+      b.oval(-.009,.022,.022,.013,.015,.006,white,7,5,MAT.lamp);
+    });
+    g.joint(4+j,b=>b.oval(0,0,0,.071,.016,.016,hair[i],10,6));
+    g.joint(6+j,b=>b.rod([0,0,0],[s*.067,0,0],.012,'#6b3031',7,0,.008));
+    g.joint(9+j,b=>{
+      b.cylinder(0,.18,0,.112,.099,.36,jackets[i],10,cloth);
+      b.oval(0,0,0,.114,.116,.114,jackets[i],10,7);
+      b.oval(0,.36,0,.101,.104,.101,jackets[i],10,7);
+    });
+    g.joint(11+j,b=>{
+      b.cylinder(0,.158,0,.101,.075,.315,jackets[i],10,cloth);
+      b.cylinder(0,.316,0,.077,.076,.046,white,10);
+      if(i===0 || i===7) {
+        b.cylinder(0,.302,0,.082,.082,.052,black,12);
+        b.cylinder(0,.325,0,.085,.085,.018,brass,12,metal);
+      }
+    });
+    g.joint(13+j,b=>{
+      b.oval(0,.022,0,.088,.094,.074,skin,12,8);
+      b.oval(-s*.065,.005,.032,.045,.058,.039,skin,9,6);
+    });
+    g.joint(15+j,b=>b.oval(0,.041,0,.033,.069,.033,skin,9,7));
+    g.joint(17+j,b=>{
+      for(let n=-2;n<2;n++) {
+        const line=a=>[a*.027,.016-.009*a*a,0];
+        b.rod(line(n),line(n+1),.011,'#261e29',6);
+      }
+    });
+    g.joint(19+j,b=>{
+      for(let n=0;n<4;n++)b.at(0,0,0,0,v=>{
+        v.cylinder(0,.048,0,.037,.002,.097,'#ffd060',6,MAT.lamp);
+      },0,n*Math.PI/2);
+      b.oval(0,0,.026,.032,.032,.015,white,8,6,MAT.lamp);
+    });
   }
 }
 
 export function staff(engine,i) {
-  const d=desks[i],k=d.side,x=d.x+.407*k,z=d.z-.846;
-  const body=engine.build(g=>seated(g,i),{model:pose(x,.648,z,-.12*k)});
-  const head=engine.build(g=>face(g,i));
-  const hands=engine.build(g=>forearms(g,i));
-  let turn=0;
-  function update(t,dt,player,active,working,cut) {
-    body.shown=head.shown=hands.shown=!cut;
-    if (cut) return;
-    const near=distance(player,d.goal)<1.66;
-    const welcome=active || near;
-    const a=active ? .21*k : near ? clamp(Math.atan2(player.x-x,player.z-z),-.77,.77) : -.37*k;
-    turn+=(a-turn)*(1-Math.exp(-7*dt));
-    const breath=Math.sin(t*2+i*3.7), look=.06*Math.sin(t*1.4+4*i);
-    const nod=welcome ? .04*breath : working?.18:.083;
-    head.model=pose(x,1.598+.009*breath,z,turn+look,nod,.028*breath);
-    const typing=working && !welcome;
-    hands.model=pose(x-.03*k,.857,z+.233,-.1*k,typing ? -.146+.062*Math.sin(t*13+i) : -.196,0);
-  }
-  update(0,1,{x:0,z:12},false,false,false);
-  return update;
+  const bones=new Float32Array(JOINTS*16);
+  const group=engine.build(g=>figure(g,i),{bones,shadow:false});
+  return puppeteer(group,i);
 }
 
 export function chairman(engine) {

@@ -72,7 +72,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/office.css": ("office.css", "text/css; charset=utf-8"),
          **{f"/office{part}.js": (f"office{part}.js", "application/javascript; charset=utf-8")
             for part in ("", "-art", "-data", "-displays", "-floor", "-map", "-model", "-people",
-                         "-play", "-render", "-ui")},
+                         "-motion", "-personality", "-play", "-render", "-speech", "-ui")},
          "/candidate.js": ("candidate.js", "application/javascript; charset=utf-8"),
          "/candidate.css": ("candidate.css", "text/css; charset=utf-8"),
          "/replays.css": ("replays.css", "text/css; charset=utf-8"),

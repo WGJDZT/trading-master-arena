@@ -1,13 +1,16 @@
 import {esc,china,snapshot,changes,patrolOrder} from './office-data.js';
 import {shell,panelHTML,totals,flash,hintHTML,icon} from './office-ui.js';
-import {places,nearest,room,clamp,distance} from './office-floor.js';
+import {places,nearest,room,clamp,distance,shortAngle} from './office-floor.js';
 import {character,advance,arrive,cancelPath,startPath,view,pick,ground} from './office-play.js';
 import {pins,mapPaint,miniPick} from './office-map.js';
 import {renderer} from './office-render.js';
 import {scene} from './office-art.js';
+import {updateActors,tradeCue} from './office-personality.js';
+import {conversation} from './office-speech.js';
 
 const allowed={
-  light:['auto','day','night'], quality:['auto','high','low'], tags:['name','day','off'], motion:['walk','instant']
+  light:['auto','day','night'], quality:['auto','high','low'], tags:['name','day','off'], motion:['walk','instant'],
+  voice:['off','local']
 };
 const readPref=key=>{try{return JSON.parse(localStorage.getItem('office.'+key));}catch{return null;}};
 function savePref(key,value) {
@@ -18,7 +21,7 @@ function initialState() {
   const s={person:character(),panel:'',focus:null,page:'',detail:null,error:false,seen:new Set(),wide:false,
     mode:'third',zoom:12.68,pitch:.47,yaw:0,t:0,order:'day',keys:new Set(),hiddenDesks:new Set(),reduced,
     stick:{x:0,y:0},started:false,previous:false,photo:false,flat:false,dragging:false,work:false,
-    stars:new Set(),deals:new Map(),auto:null,seated:false};
+    stars:new Set(),deals:new Map(),actors:new Map(),staff:[],auto:null,seated:false};
   const stars=readPref('stars');
   if(Array.isArray(stars))s.stars=new Set(stars);
   for(const [key,items] of Object.entries(allowed)) {
@@ -42,7 +45,8 @@ export function mount(root,{target,memory,readJson,refresh}) {
   const pointers=new Map();
   let d,connection,engine,art,cam,ready=false,dead=false,layout=true,paused=false;
   let generation=0,frameJob=0,delayJob=0,lastFrame=0,lastActivity=performance.now();
-  let width=0,height=0,rect={},panelRect={},flatRect={},miniAt=0,night=0,perf=1,slow=0;
+  let width=0,height=0,rect={},panelRect={},flatRect={},miniAt=0,night=0,perf=1;
+  let sampleMs=0,samples=0,stable=0,moving=false,lastMap='';
   let navTarget=target,seenDay='',hintKey='',toastTimer,feedTimer,focusedTrade;
   let controller,detailTag='',detailAt=0,detailKey='',lastPanel='',lastStats='',lastFeed='',first=true;
   let rafResize, delayedRead;
@@ -57,6 +61,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
     toastTimer=setTimeout(()=>el.hidden=true,3200);
   };
   const label=p=>p ? (p.i<12?d?.rows[p.i]?.name || p.name:p.name) : '';
+  const speech=conversation(s,root,toast);
   function saveProgress(){
     savePref('visits',{day:seenDay,ids:[...s.seen]});
   }
@@ -122,6 +127,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
       if (tab==='selection' && !s.detail && !data.candidates?.top?.length && data.candidates?.previous?.day &&
         (d.closed||!data.candidates?.day)) s.previous=true;
       s.detail=data;detailAt=Date.now();detailTag=res.etag||detailTag;
+      if(tab==='records' && data.fills?.[0]?.id===current.a.fill_seq) current.lastFill=data.fills[0];
       s.error=false;
       retry=res.sync;
     } catch {
@@ -143,12 +149,14 @@ export function mount(root,{target,memory,readJson,refresh}) {
     pad.hidden=true;canvas.style.cursor='';
   }
   function closePanel() {
+    speech.stop();
     cancelDetail();
     s.wide=false;s.focus=null;s.panel='';s.page='';s.reviewDay='';s.previous=false;
     renderPanel();layout=true;hintKey='';wake();
   }
   function panelAt(type,i=null) {
     stopInput();cancelPath(s);cancelDetail();
+    if(type==='settings')speech.available();
     s.focus=i;s.panel=type;s.previous=false;s.wide=false;
     s.page=i===12?'team':i!=null && i<12 ? 'summary':'';
     s.order=type==='directory'?'i':'day';
@@ -199,7 +207,8 @@ export function mount(root,{target,memory,readJson,refresh}) {
   }
   function counter(){
     const el=$('#ofCounter');
-    if (el && s.auto)el.textContent=s.auto.paused?'已暂停':connection?.offline?'等待连接':s.auto.left+' 秒';
+    if (el && s.auto)el.textContent=s.auto.paused?'已暂停':connection?.offline?'等待连接':
+      s.auto.left===1 && speech.reading()?'汇报中':s.auto.left+' 秒';
   }
   function nextStop(){
     if(!s.auto)return;
@@ -227,21 +236,31 @@ export function mount(root,{target,memory,readJson,refresh}) {
     rect=root.getBoundingClientRect();
     width=Math.max(1,Math.round(rect.width));height=Math.max(1,Math.round(rect.height));
     panelRect=panel.getBoundingClientRect();
+    speech.layout(width,height,panelRect);
     if (s.flat) flatRect=flatCanvas.getBoundingClientRect();
     const pixels=s.quality==='high'?4100000:s.quality==='low'?850000:2073600;
-    const scale=Math.min(window.devicePixelRatio||1,Math.sqrt(pixels/(width*height)))*perf;
+    const dpr=(window.devicePixelRatio||1)*(s.quality==='high'?1.25:1);
+    const scale=Math.min(dpr,Math.sqrt(pixels/(width*height)))*perf;
     const w=Math.max(2,Math.round(width*scale)),h=Math.max(2,Math.round(height*scale));
     if (canvas.width!==w || canvas.height!==h) {canvas.width=w;canvas.height=h;}
     layout=false;
   }
-  function labels() {
+  function labels(ts=performance.now()) {
     const map=s.mode==='map';
     const near=s.panel||map||s.flat ? null : nearest(s.person);
     const name=label(s.goal?places[s.destination]:near);
     const employee=!s.goal && near?.i<12 && d?.rows[near.i];
+    const row=s.focus!=null?d?.rows[s.focus]:employee;
+    const speaking=speech.step(s.photo||s.seated?null:row,ts,!d || connection?.offline || connection?.syncing);
+    const seat=employee && !s.photo && !s.seated ? near.i:null;
+    if(s.nearDesk!==seat)s.orbit=null;
+    s.nearDesk=seat;
+    s.listening=seat!=null && s.mode==='third' && !s.reduced &&
+      !s.keys.size && s.person.moving<.18 && s.brief?.id===employee.id;
+    if(!s.listening)s.orbit=null;
     const key=[name,!!s.goal,s.panel,near?.i,s.mode,s.started,s.photo,s.flat,s.seated,
-      employee?.latest?.ts,employee?.issue].join('|');
-    if(key===hintKey) return;
+      employee?.latest?.ts,employee?.issue,s.brief?.line].join('|');
+    if(key===hintKey) return speaking;
     hintKey=key;
     root.classList.toggle('of-photo',s.photo);
     root.classList.toggle('of-overhead',map||s.flat);
@@ -250,6 +269,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
     $('#ofMapBtn span').textContent=map?'返回':'全景';
     shortcuts();
     $('#ofHint').innerHTML=s.panel?'':hintHTML(s,near,name||'目标位置',employee);
+    return speaking;
   }
   function banner() {
     const alert=$('#ofStatus');
@@ -277,11 +297,27 @@ export function mount(root,{target,memory,readJson,refresh}) {
     if(lastFeed!==txt) {node.innerHTML=lastFeed=txt;}
     node.classList.toggle('fresh',!!focusedTrade);
   }
+  // 只采集连续移动或转镜头时的帧间隔，静止、切后台和首次建场不参与降档。
+  function sample(elapsed,active) {
+    if(s.quality==='auto' && !s.flat && active && moving && elapsed>0 && elapsed<150) {
+      sampleMs+=elapsed;samples++;
+      if (sampleMs>=950) {
+        const mean=sampleMs/samples;
+        stable=mean<18.5 ? stable+1 : 0;
+        const next=mean>26 ? Math.max(.64,perf-.12) : stable>=6 ? Math.min(1,perf+.06) : perf;
+        if(next!==perf) {perf=next;layout=true;stable=0;}
+        sampleMs=samples=0;
+      }
+    }
+    moving=active;
+  }
   function draw(ts) {
     frameJob=0;
     if(dead || paused || document.hidden || !ready) return;
-    if(activeDialog()) {stopInput();lastFrame=0;return;}
-    const elapsed=lastFrame?ts-lastFrame:16, dt=clamp(elapsed/1000,.001,.073);
+    if(activeDialog()) {speech.stop();stopInput();lastFrame=0;return;}
+    const elapsed=lastFrame?ts-lastFrame:16;
+    if(lastFrame && elapsed<(s.quality==='low'?30:12)) {schedule(0);return;}
+    const dt=clamp(elapsed/1000,.001,.073);
     lastFrame=ts;
     if(layout) area();
     const has=k=>Number(s.keys.has(k));
@@ -300,24 +336,28 @@ export function mount(root,{target,memory,readJson,refresh}) {
     const dark=s.light==='night'||(s.light==='auto' && (h<7||h>=18));
     const to=dark?1:0;
     night=s.reduced||!cam ? to : night+(to-night)*(1-Math.exp(-dt*4));
-    labels();
+    const acting=labels(ts);
+    if(s.listening) {
+      const a=places[s.nearDesk];
+      const face=Math.atan2(a.x+.407*a.side-person.x,a.z-.846-person.z);
+      person.angle+=shortAngle(face-person.angle)*(1-Math.exp(-10*dt));
+    }
     if(!s.flat && art) {
       cam=view(s,width,height,panelRect,dt);
       art.update(cam,s,dt);
       engine.paint(cam,night,s.quality==='low');
     }
-    if (s.flat || !s.panel && !s.photo && s.mode!=='map' && ts-miniAt>=66) {
-      mapPaint(s.flat?flatCanvas:mini,s,d,s.flat);miniAt=ts;
+    if ((s.flat || !s.panel && !s.photo && s.mode!=='map') && ts-miniAt>=60) {
+      const k=[s.flat,person.x,person.z,s.flat?person.angle:s.yaw,s.destination,s.seen.size,s.goal?.x,s.goal?.z].join('|');
+      if (k!==lastMap) {mapPaint(s.flat?flatCanvas:mini,s,d,s.flat);lastMap=k;}
+      miniAt=ts;
     }
     paintPins(s,d,cam,width,height,flatRect);
-    if (s.quality==='auto' && active && !s.flat) {
-      if (elapsed>61 && elapsed<250) slow++;else slow=Math.max(0,slow-1);
-      if (slow>12 && perf>.65) {perf=Math.max(.65,perf-.15);layout=true;slow=0;}
-    }
-    if (!active && !s.changing && Math.abs(to-night)<.012 && (s.reduced||s.flat||s.wide||idle>60000))return;
-    const fps=s.quality==='low'?22:s.quality==='high'?60:36;
-    const cap=active||s.changing||Math.abs(to-night)>.02||idle<1250 ? fps : idle<8500 ? 12 : 5;
-    schedule(Math.max(0,1000/cap-7-(performance.now()-ts)));
+    sample(elapsed,!!active || s.changing);
+    if (!active && !acting && !s.changing && Math.abs(to-night)<.012 && (s.reduced||s.flat||s.wide||idle>60000))return;
+    // 移动时直接跟随屏幕刷新。只有静止时才让定时器接管，避免两套时钟交替抢帧。
+    const busy=active||s.changing||Math.abs(to-night)>.02||idle<1250||acting&&!s.reduced&&!s.flat&&!s.wide;
+    schedule(busy?0:idle<12000?34:idle<35000?78:185);
   }
   function schedule(delay) {
     if (frameJob || delayJob || paused || dead || document.hidden || !ready)return;
@@ -326,13 +366,16 @@ export function mount(root,{target,memory,readJson,refresh}) {
     else queue();
   }
   function wake(user=true) {
-    if (user)lastActivity=performance.now();
+    if (user) {
+      lastActivity=performance.now();
+      if (lastActivity-lastFrame>70 && !moving) lastFrame=0;
+    }
     if (delayJob){clearTimeout(delayJob);delayJob=0;}
     schedule(0);
   }
   function halt(){
     cancelAnimationFrame(frameJob);clearTimeout(delayJob);frameJob=delayJob=lastFrame=0;
-    stopInput();
+    moving=false;stopInput();
   }
   function release(){
     art?.dispose();engine?.dispose();art=engine=null;
@@ -446,6 +489,29 @@ export function mount(root,{target,memory,readJson,refresh}) {
       else {s.auto.paused=true;counter();queueMicrotask(()=>{if(!dead && s.panel)renderPanel();});}
     }
     if (t.act) act(t.act);
+    else if ('dismiss' in t) speech.dismiss();
+    else if ('voice' in t || 'report' in t || 'replay' in t) {
+      const row=d?.rows[s.focus],actor=s.actors.get(row?.id);
+      if(!actor || !row)return;
+      if('voice' in t) {
+        s.voice=s.voice==='local'?'off':'local';
+        savePref('voice',s.voice);
+        if(s.voice==='off'){speech.stop();wake();return;}
+      }
+      if (connection?.offline || connection?.syncing) {toast('等待交易快照同步');return;}
+      const ts=performance.now();
+      let cue=null;
+      if ('replay' in t) {
+        const id=Number(t.replay);
+        const f=s.detail?.fills?.find(f=>f.id===id) || d.fills.find(f=>f.agent_id===row.id && f.id===id);
+        cue=tradeCue(row,f,ts,true);
+        if(!cue){toast('这笔成交暂时无法核对');return;}
+        actor.cue=cue;
+      } else if ('voice' in t && s.brief?.id===row.id && s.brief.cue)cue=s.brief.cue;
+      else if (actor.cue?.replay)actor.cue=null;
+      if(s.wide){s.wide=false;renderPanel();}
+      speech.begin(row,ts,cue);wake();
+    }
     else if (t.star!=null) {
       const id=d?.rows[+t.star]?.id;
       if (!id) return;
@@ -458,7 +524,8 @@ export function mount(root,{target,memory,readJson,refresh}) {
       const k=b.parentNode.dataset.option;
       if (allowed[k]?.includes(t.set)) {
         s[k]=t.set;
-        if(k==='quality') {layout=true;perf=1;}
+        if(k==='quality') {layout=true;perf=1;stable=sampleMs=samples=0;}
+        if(k==='voice' && t.set==='local' && !speech.available())toast('未找到本机中文语音，将继续显示字幕');
         savePref(k,t.set);renderPanel();wake();
       }
     } else if(t.order) {s.order=t.order;renderPanel(true);}
@@ -533,9 +600,16 @@ export function mount(root,{target,memory,readJson,refresh}) {
   on(panel,'wheel',pauseReading,{passive:true});
   on(panel,'touchmove',pauseReading,{passive:true});
 
+  function orbit() {
+    if (!s.listening || !s.currentCam) return null;
+    return s.orbit ||= {...s.currentCam};
+  }
   function zoom(factor) {
     if(s.mode!=='third')return;
-    s.zoom=clamp(s.zoom*factor,5.14,16.54);s.started=true;wake();
+    const shot=orbit();
+    if(shot)shot.length=clamp(shot.length*factor,3.95,16.54);
+    else s.zoom=clamp(s.zoom*factor,5.14,16.54);
+    s.started=true;wake();
   }
   on(canvas,'wheel',ev=>{
     ev.preventDefault();
@@ -581,8 +655,9 @@ export function mount(root,{target,memory,readJson,refresh}) {
       pad.firstElementChild.style.transform=`translate(${s.stick.x*37}px,${s.stick.y*37}px)`;
     } else if(p.moved && s.mode!=='map') {
       s.dragging=true;s.started=true;
-      s.yaw-=dx*.006;
-      s.pitch=clamp(s.pitch+dy*.0048,s.mode==='first'?-.796:.11,1.18);
+      const shot=orbit()||s;
+      shot.yaw-=dx*.006;
+      shot.pitch=clamp(shot.pitch+dy*.0048,s.mode==='first'?-.796:.11,1.18);
       canvas.style.cursor='grabbing';
     }
     p.x=x;p.y=y;wake();
@@ -618,6 +693,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
   on(document,'visibilitychange',()=>{
     paused=document.hidden;
     if (paused){
+      speech.stop();
       halt();
       clearTimeout(delayedRead);
       controller?.abort();controller=null;
@@ -630,7 +706,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
     if (paused || document.hidden) return;
     $('#ofClock').textContent=china(now()).slice(11);
     if (s.auto && ready && !s.auto.paused && !s.goal && s.panel && !activeDialog() && !connection?.offline) {
-      if (--s.auto.left<=0) nextStop();
+      if ((s.auto.left>1 || !speech.reading()) && --s.auto.left<=0) nextStop();
       counter();
     }
   },1000);
@@ -639,12 +715,17 @@ export function mount(root,{target,memory,readJson,refresh}) {
     const reconnect=connection?.offline;
     connection=meta;
     if (meta.offline && !reconnect) {
+      speech.stop(true);
+      for(const actor of s.staff)actor.cue=null;
       clearTimeout(delayedRead);controller?.abort();controller=null;
       clearTimeout(feedTimer);focusedTrade=null;s.deals.clear();feed();
     }
     if (o && o!==d?.o) {
       const previous=d;
-      d=snapshot(o);
+      d=snapshot(o);lastMap='';
+      const current=s.focus!=null && d.rows[s.focus];
+      if(current && current.id===s.detail?.id && current.a.strategy_version===s.detail.strategy_version &&
+        d.sys.started===previous?.sys.started && s.detail.fills?.[0]?.id===current.a.fill_seq) current.lastFill=s.detail.fills[0];
       if (previous && previous.sys.started!==d.sys.started) cancelDetail();
       if (seenDay!==d.today && d.today) {
         endTour();
@@ -654,9 +735,13 @@ export function mount(root,{target,memory,readJson,refresh}) {
         seenDay=d.today;
       }
       if (previous && (previous.today!==d.today || previous.sys.started!==d.sys.started)) {
+        speech.stop(true);
         focusedTrade=null;s.deals.clear();clearTimeout(feedTimer);
       }
-      const fresh=meta.offline || reconnect ? [] : changes(previous,d);
+      const stale=meta.offline || meta.syncing || reconnect || document.hidden;
+      const fresh=stale ? [] : changes(previous,d);
+      s.actors=updateActors(stale?null:previous,d,s.actors,fresh,performance.now());
+      s.staff=d.rows.map(r=>s.actors.get(r.id));
       if(fresh.length) {
         focusedTrade=fresh[0];
         s.deals.clear();
@@ -697,7 +782,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
   return {update,dispose(){
     dead=true;generation++;
     clearInterval(time);clearTimeout(feedTimer);clearTimeout(toastTimer);cancelAnimationFrame(rafResize);
-    cancelDetail();halt();life.abort();observer.disconnect();
+    speech.stop(true);cancelDetail();halt();life.abort();observer.disconnect();
     release();
     if (!s.flat) canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
     root.className='';

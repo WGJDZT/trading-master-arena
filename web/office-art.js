@@ -404,8 +404,6 @@ function interrupts(cam,target,x,z,radius) {
 export async function scene(engine,pause) {
   const display=makeScreens();
   const staticPart={shadow:false}, clear={shadow:false,alpha:true};
-  engine.build(city,staticPart);
-  engine.build(floor,staticPart);
   engine.build(office);
   const rear=engine.build(backWall);
   const annex=engine.build(wings);
@@ -467,6 +465,8 @@ export async function scene(engine,pause) {
     for(let k=0;k<16;k++)g.at(0,0,0,k*Math.PI/8,b=>b.box(0,0,.409,.101,.024,.035,warm,0,L));
   },staticPart);
   const trail=Array.from({length:14},()=>engine.build(g=>g.cylinder(0,0,0,.051,.051,.013,warm,8,L),staticPart));
+  engine.build(floor,staticPart);
+  engine.build(city,staticPart);
   engine.bake();
   let slide=0;
   function update(cam,state,dt) {
@@ -491,11 +491,11 @@ export async function scene(engine,pause) {
     const hidden=state.hiddenDesks;
     hidden?.clear();
     for(const {d,table,contact,animate} of furniture) {
-      const cut=!map && d.i!==focus && (!cam.inFrame(d.x,1.14,d.z-.32,3.25) ||
+      const cut=!map && d.i!==focus && d.i!==state.nearDesk && (!cam.inFrame(d.x,1.14,d.z-.32,3.25) ||
         interrupts(cam,subject,d.x,d.z-.32,1.98));
       if (cut) hidden?.add(d.i);
       table.shown=contact.shown=!cut;
-      animate(t,dt,person,d.i===focus,work,cut);
+      animate(t,dt,person,d.i===focus,work,cut,state.staff?.[d.i],state.reduced);
     }
     marker.shown=!!goal;
     if (goal) marker.model=pose(goal.x,.07,goal.z,t*.7);

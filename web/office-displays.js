@@ -132,6 +132,9 @@ export function makeScreens() {
       });
       fill(36,255,953,2,dim);
     });
+  }
+  function tape(data){
+    const m=data?.market||{};
     block(screens.tape,()=>{
       text('全市场',42,53,39,gold);
       text(data?.o.phase || '',246,53,32,dim,'left',250);
@@ -149,17 +152,38 @@ export function makeScreens() {
       text(data?.equity>0 && valid(data.invested)?percent(data.invested/data.equity,1):'—',1217,242,62,pale);
     });
   }
-  let prior;
+  let prior=[];
   function update(data,upload){
-    const key=JSON.stringify([data?.rows.map(r=>[r.id,r.name,r.day,r.a.equity,r.weight,r.label,
-      r.holdings?.length,r.a.status,r.a.reviews?.map(n=>n.day_pnl)]),data?.label,data?.period,data?.o.phase,
-      data?.market.histogram,data?.market.breadth,data?.market.advance,data?.market.decline,
-      data?.market.flat,data?.greedy?.equity,data?.greedy?.pnl,data?.greedy?.position?.name,data?.greedy?.status]);
-    if (key===prior) return;
-    if (!prior) fixed();
-    board(data);lab(data);market(data);
-    for (let i=0;i<12;i++) terminal(data?.rows[i],i);
-    upload(surface);prior=key;
+    const rows=data?.rows||[],g=data?.greedy,m=data?.market||{};
+    const signatures=[],regions=[];
+    function changed(values) {
+      const key=JSON.stringify(values);
+      const i=signatures.length;
+      signatures.push(key);
+      return i>=prior.length || key!==prior[i];
+    }
+    if(!prior.length) fixed();
+    if(changed([data?.label,data?.period,data?.equity,rows.map(r=>[r.name,r.day,r.ok,r.a.equity])])) {
+      board(data);regions.push(screens.board);
+    }
+    if(changed([g?.equity,g?.pnl,g?.position?.name,g?.status])) {
+      lab(data);regions.push(screens.robot);
+    }
+    if(changed([m.histogram,m.breadth])) {
+      market(data);regions.push(screens.market);
+    }
+    if(changed([m.advance,m.decline,m.flat,data?.o.phase,data?.period,
+        data?.equity,data?.pnl,data?.invested])) {
+      tape(data);regions.push(screens.tape);
+    }
+    for (let i=0;i<12;i++) {
+      const r=rows[i];
+      if (!changed(r && [r.id,r.name,r.label,r.day,r.weight,r.holdings?.length,r.a.status,
+          r.a.reviews?.map(n=>n.day_pnl)])) continue;
+      terminal(r,i);regions.push(screens.desk(i));
+    }
+    if (regions.length) upload(surface,prior.length?regions:null);
+    prior=signatures;
   }
   return {update,dispose(){surface.width=surface.height=1;}};
 }

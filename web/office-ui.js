@@ -1,6 +1,7 @@
 /* 场景界面与原看板使用同一份快照及 B/S、复盘、候选 K 线弹窗。 */
 import {esc,cash,signed,price,percent,ratio,china,minute,valid,tone,sortRows,commonPositions} from './office-data.js';
 import {places} from './office-floor.js';
+import {canPerform,persona,stamp} from './office-personality.js';
 
 const icons={
   exit:'M10 4H4v16h6M8 12h13m-5-5 5 5-5 5',
@@ -15,6 +16,9 @@ const icons={
   shrink:'M10 4v6H4m10-6v6h6M4 14h6v6m4 0v-6h6',
   check:'m4 12 5 5L20 6',
   refresh:'M5 6a9 9 0 1 1-2 9M5 2v6h6',
+  voice:'M11 4 6 9H3v6h3l5 5V4Zm4 5a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12',
+  silent:'M11 4 6 9H3v6h3l5 5V4Zm5 5 6 6m-6 0 6-6',
+  talk:'M6 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-7l-5 4v-4H6Zm1-7h.1m4.8 0h.1m4.8 0h.1',
   chart:'M4 3v17h17M7 14l4-5 4 2 6-7',
   dot:'M12 4a8 8 0 1 0 .01 16A8 8 0 0 0 12 4Zm0 6a2 2 0 1 0 .01 4A2 2 0 0 0 12 10Z',
   book:'M4 4h16v17H4zM8 2v4m8-4v4M4 9h16m-12 5h3m2 0h3',
@@ -55,7 +59,7 @@ export const shell=()=>`
     <canvas id="ofMini" width="388" height="294" aria-label="点击工位或房间前往"></canvas>
   </div>
   <div id="ofActions">
-    <div id="ofHint"></div>
+    <div id="ofHint" aria-live="polite"></div>
     <div class="of-glass of-dock">
       <button data-act="directory" title="打开员工名册">${icon('people')}<span>员工</span><small id="ofCount"></small></button>
       <button data-act="tour" id="ofTour">${icon('route')}<span>开始巡查</span></button>
@@ -65,6 +69,7 @@ export const shell=()=>`
     </div>
   </div>
   <div class="of-glass" id="ofFeed" hidden></div>
+  <section id="ofSpeech" aria-label="员工汇报" hidden></section>
   <aside class="of-glass" id="ofPanel" aria-label="巡查详情" hidden></aside>
   <div id="ofToast" role="status" hidden></div>
   <button id="ofUnhide" data-act="photo" hidden>${icon('cam')} 恢复界面</button>`;
@@ -113,8 +118,11 @@ function fillLine(r,f,all=false) {
       <time>${china(f.ts).slice(5)}</time></div>
     <div class="of-line"><span>${price(f.price)} × ${f.qty} 股</span><strong>${cash(f.amount)} 元</strong></div>
     <small>${esc(f.reason||'未记录原因')}</small>`;
+  const net=f.side==='卖出' && valid(f.pnl) ? '本笔净盈亏 '+amt(f.pnl) : '';
+  const replay=r && !all && canPerform(f) ? `<div class="of-replay">${net?`<span>${net}</span>`:''}
+    <button data-replay="${f.id}" title="回放这笔历史成交的动作和表情">${icon('play')} 动作回放</button></div>` : '';
   return `<div class="of-event">${all && r ? visit(r,staffName(r)+icon('right'),'of-by') : ''}
-    ${r ? points(r,f,content) : content}</div>`;
+    ${r ? points(r,f,content) : content}${replay}</div>`;
 }
 function positionLine(r,p,d) {
   const age=p.holding_days>0?'第 '+p.holding_days+' 个交易日':'天数待核对';
@@ -185,7 +193,7 @@ function worker(d,r,s){
       ((s.detail.fills||[]).slice(0,30).map(f=>fillLine(r,f)).join('')||empty('暂无成交'));
   }
   const tabbar=tabs('page',[['summary','概况'],['hold','持仓'],['fills','成交'],['picks','候选'],['review','复盘']],s.page);
-  const foot=`<button data-act="prev">${icon('left')} 上一位</button>${details(r)}
+  const foot=`<button data-act="prev">${icon('left')} 上一位</button><button data-report>${icon('talk')} 汇报</button>${details(r)}
     <button data-act="next">下一位 ${icon('right')}</button>`;
   const auto=s.auto ? `<div class="of-cycle">${icon('route')} 自动巡场
     <span id="ofCounter"></span><button data-act="pause">${s.auto.paused?'继续':'暂停'}</button>
@@ -205,7 +213,7 @@ function directory(d,s){
   const list=s.order==='i' ? d.rows : sortRows(d.rows,s.order);
   const links=`<div class="of-shortcuts">${places.slice(12).map((p,j)=>visit(p,icon(['home','dot','book'][j])+p.name)).join('')}</div>`;
   const rows=list.map(r=>`<div class="of-roster">${star(r,s)}${visit(r,`${staffName(r)}
-      <small>${s.seen.has(r.id)?icon('check'):'未巡'}</small>
+      <small>${s.seen.has(r.id)?icon('check'):'未巡'} <span class="of-trait">${persona(r.id).trait}</span></small>
       ${r.issue?badge('异常','of-attn'):s.order==='weight'?percent(r.weight,1):amt(s.order==='total'?r.total:r.day)}
       ${icon('right')}`,'of-employee')} </div>`).join('');
   return panel(`员工名册 ${badge(s.seen.size+' / '+d.rows.length+' 已巡')}`,
@@ -286,6 +294,8 @@ function options(s) {
     setting(s,'quality','画面与功耗',[['low','节能'],['auto','均衡'],['high','高清']])+
     setting(s,'tags','工位铭牌',[['name','姓名'],['day','每日盈亏'],['off','隐藏']])+
     setting(s,'motion','自动寻路',[['walk','走过去'],['instant','直接到达']])+
+    setting(s,'voice','走近工位时汇报',[['off','只看字幕'],['local','字幕和本机语音']])+
+    `<p class="of-note">仅读取本机中文语音包。浏览器不支持时保留字幕。员工的神态跟随当日盈亏，休市看最近收盘。打开工位的成交页，可以逐笔回放买卖动作。</p>`+
     title('操作说明')+
     `<div class="of-guide">
       <p>点击地面走动，点击员工或铭牌前往工位。拖动场景转向，滚轮或双指缩放。</p>
@@ -312,6 +322,10 @@ export function hintHTML(s,near,label,employee) {
   if (s.goal) return `<div class="of-glass of-travel">${icon('go')} 前往${esc(label)}
     <button data-act="arrive">直接到达</button>${tool('close','stop','取消行走')}</div>`;
   if (near && employee) {
+    if(s.brief?.id===employee.id) return `<button class="of-glass of-brief of-speaking" data-visit="${near.i}">
+      <span>${icon('talk')} ${esc(label)} · ${s.brief.cue?'新成交 '+stamp(s.brief.cue.fill).slice(6):persona(employee.id).trait}
+      <small>${key('E')} 巡查 ${icon('right')}</small></span>
+      <strong>${esc(s.brief.line)}</strong></button>`;
     const hb=employee.latest, text=employee.issue || hb?.thought || hb?.detail || hb?.theme;
     if(text) return `<button class="of-glass of-brief" data-visit="${near.i}">
       <span>${key('E')} 巡查${esc(label)} ${icon('right')}

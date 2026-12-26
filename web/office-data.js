@@ -35,7 +35,8 @@ export function snapshot(o) {
     const pos=profile?.positions_detail;
     const holdings=ok && Array.isArray(pos) && pos.length===a.positions ? pos : null;
     const total=ok && valid(sys.initial_cents) ? a.equity-sys.initial_cents : null;
-    return {a,i,profile,latest,issue,ok,holdings,note,total,
+    const lastFill=o.fills?.find(f=>f.agent_id===a.id && f.id===a.fill_seq);
+    return {a,i,profile,latest,issue,ok,holdings,note,total,lastFill,asOf:closed?note?.day:today,
       name:a.name, id:a.id, color:accent(a.color), day:ok && valid(day)?day:null,
       weight:ok?ratio(a.position_value,a.equity):null,
       win:ratio(a.performance?.wins,a.performance?.trades),
