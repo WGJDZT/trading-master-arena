@@ -83,7 +83,7 @@ export function pins(layer) {
         q={x:v.x+flat.left,y:v.y+flat.top,w:1};
       } else {
         const seat=p.i<12;
-        q=cam.project(p.x+(seat&&!map?.23*p.side:0),map?(seat?1.912:2.36):2.456,p.z+(seat?-.67:0));
+        q=cam.project(p.x+(seat&&!map?.407*p.side:0),map?(seat?1.912:2.36):seat?1.952:2.456,p.z+(seat?-.82:0));
       }
       if (!q || q.x<10 || q.x>w-10 || q.y<54 || q.y>h-65 || (!map && q.w>21)) {
         if (!b.hidden) b.hidden=true;

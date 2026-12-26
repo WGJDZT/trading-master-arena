@@ -1,4 +1,4 @@
-/* 表演参数只影响公仔与台词。交易引擎不读取这些数据。 */
+/* 表演参数只影响人物与台词。交易引擎不读取这些数据。 */
 import {cash,china,percent,price,valid} from './office-data.js';
 
 const role=(trait,signature,tempo,energy,hello,buy,sell,win,loss)=>

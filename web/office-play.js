@@ -66,9 +66,14 @@ function frame(s,w,h,panel) {
     const lift=side ? -.056 : small ? Math.min(.56,panel.height/h-.1) : 0;
     const seat=d.i<12;
     const width=side?w-panel.width:w, height=side?h:Math.max(h*.28,h-panel.height);
-    const need=Math.max(1,seat?Math.max(3.8*h/width/3.25,2.35*h/height/3.25):
-      Math.max(8*h/width/6.8,4.7*h/height/6.8));
-    if (seat) return {x:d.x-.05*d.side,y:1.283,z:d.z-.31,yaw:.312*d.side,pitch:.199,length:3.88*need,fov:.824,shift,lift};
+    const need=seat?Math.max(1,.91*h/width,.89*h/height):Math.max(1,8*h/width/6.8,4.7*h/height/6.8);
+    if (seat && s.deskWide) {
+      const zoom=Math.max(1,3.68*h/width/3.15,2.12*h/height/3.15);
+      return {x:d.x-.05*d.side,y:1.214,z:d.z-.31,yaw:.312*d.side,
+        pitch:.212,length:3.86*zoom,fov:.812,shift,lift};
+    }
+    if (seat) return {x:d.x+.375*d.side,y:1.302,z:d.z-.738,yaw:.184*d.side,
+      pitch:.119,length:1.52*need,fov:.696,shift,lift};
     if (d.i===12) return {x:0,y:2.246,z:-10.95,yaw:0,pitch:.103,length:7.23*need,fov:.951,shift,lift};
     return {x:d.x,y:1.893,z:d.z-.686,yaw:d.i===13?-.106:.076,pitch:.142,
       length:5.78*need,fov:.899,shift,lift};
@@ -143,7 +148,7 @@ export function pick(cam,x,y,hidden) {
       test(p.i,[p.x-1.68,0,p.z-1.38,p.x+1.68,1.04,p.z+.72]);
       const monitor=p.x-.66*p.side,head=p.x+.407*p.side;
       test(p.i,[monitor-.71,.87,p.z-.02,monitor+.71,1.9,p.z+.52]);
-      test(p.i,[head-.59,.88,p.z-1.34,head+.59,2.19,p.z-.34]);
+      test(p.i,[head-.425,.88,p.z-1.22,head+.425,1.75,p.z-.34]);
     } else if (p.i===12) {
       test(12,[-2.42,0,-10.81,2.42,1.07,-9.22]);
       test(12,[-1.45,1.08,-10.14,-.09,2.012,-9.71]);

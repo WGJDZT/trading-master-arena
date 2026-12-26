@@ -435,7 +435,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
   }
   function act(name) {
     const f=s.focus, count=d?.rows.length||0;
-    if(s.auto && !['skip','pause','end','wide','retry','full','arrive'].includes(name)){
+    if(s.auto && !['skip','pause','end','wide','framing','retry','full','arrive'].includes(name)){
       endTour();
       if(name==='tour')return;
     }
@@ -447,6 +447,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
       case 'directory':panelAt('directory');break;
       case 'settings':panelAt('settings');break;
       case 'wide':s.wide=!s.wide;renderPanel();break;
+      case 'framing':s.deskWide=!s.deskWide;renderPanel();break;
       case 'close':case 'stop':cancel();break;
       case 'cam':cameraMode();break;
       case 'map':cameraMode(true);break;

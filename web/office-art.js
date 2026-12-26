@@ -40,13 +40,13 @@ function chair(g,x,z,color=dark,executive=false) {
         c.oval(0,.075,.395,.056,.065,.072,black,7,5);
       });
     }
-    b.box(0,.504,0,.799,.147,.702,color,.066,F);
-    b.box(0,.97,.329,.76,.968,.158,color,.078,F);
-    b.box(0,1.357,.343,.665,.31,.17,color,.082,F);
-    b.box(0,1,.42,.077,.646,.037,executive?brass:edge);
+    b.box(0,.504,0,.684,.147,.632,color,.066,F);
+    b.box(0,.904,.243,.597,.784,.134,color,.062,F);
+    if(executive)b.box(0,1.357,.263,.548,.31,.146,color,.071,F);
+    b.box(0,.914,.32,.065,.587,.037,executive?brass:edge);
     for(const s of both){
-      b.box(s*.409,.624,.027,.069,.26,.069,black);
-      b.box(s*.409,.761,.019,.106,.073,.39,color,.029);
+      b.box(s*.346,.624,.027,.059,.26,.059,black);
+      b.box(s*.346,.761,.019,.087,.063,.38,color,.026);
     }
   });
 }
@@ -105,10 +105,10 @@ function workstation(g,d) {
     b.box(0,.794,0,3.29,.146,1.283,'#ae6841',.062,W);
     b.box(0,.865,0,3.25,.036,1.247,'#dfaa71',.017,W);
     b.box(0,.75,.636,3.07,.024,.008,brass,0,M);
-    b.box(.26*k,.888,-.177,1.369,.008,.529,'#304452');
+    b.box(.26*k,.888,-.264,1.369,.008,.529,'#304452');
     // 屏幕对着员工，主管一侧另有一面同步小屏。
     terminal(b,-.66*k,.885,.238,1.239,screens.desk(d.i),-.188*k);
-    keyboard(b,.27*k,.889,-.197,k);
+    keyboard(b,.324*k,.889,-.307,k);
     b.box(.811*k,.627,.61,.881,.244,.065,dark,.026);
     b.box(.493*k,.635,.649,.098,.117,.016,color);
     for(let j=0;j<3;j++) b.box((.714+j*.155)*k,.629,.648,.124,.043,.019,'#8ba3af');
@@ -402,6 +402,12 @@ function interrupts(cam,target,x,z,radius) {
 }
 
 export async function scene(engine,pause) {
+  const decoded=Promise.all(['cast','outfits'].map(async name=>{
+    const img=new Image();
+    img.src=`/office-${name}.webp`;
+    await img.decode();
+    return img;
+  })).catch(()=>null);
   const display=makeScreens();
   const staticPart={shadow:false}, clear={shadow:false,alpha:true};
   engine.build(office);
@@ -459,7 +465,7 @@ export async function scene(engine,pause) {
     },clear);
     const animate=staff(engine,d.i);
     furniture.push({d,table,contact,animate});
-    if (d.i%4===3) await pause();
+    if (d.i%3===2) await pause();
   }
   const marker=engine.build(g=>{
     for(let k=0;k<16;k++)g.at(0,0,0,k*Math.PI/8,b=>b.box(0,0,.409,.101,.024,.035,warm,0,L));
@@ -467,6 +473,10 @@ export async function scene(engine,pause) {
   const trail=Array.from({length:14},()=>engine.build(g=>g.cylinder(0,0,0,.051,.051,.013,warm,8,L),staticPart));
   engine.build(floor,staticPart);
   engine.build(city,staticPart);
+  const sheets=await decoded;
+  if(!sheets) throw Error('角色材质加载失败，请重新进入 3D 公司');
+  await pause();
+  engine.uploadCast(sheets);
   engine.bake();
   let slide=0;
   function update(cam,state,dt) {
@@ -494,6 +504,11 @@ export async function scene(engine,pause) {
       const cut=!map && d.i!==focus && d.i!==state.nearDesk && (!cam.inFrame(d.x,1.14,d.z-.32,3.25) ||
         interrupts(cam,subject,d.x,d.z-.32,1.98));
       if (cut) hidden?.add(d.i);
+      table.featured=d.i===focus;
+      if (table.featured) {
+        const away=Math.hypot(cam.eye[0]-d.x,cam.eye[2]-d.z+.8);
+        cam.close=clamp((3.73-away)*.8,0,1);
+      }
       table.shown=contact.shown=!cut;
       animate(t,dt,person,d.i===focus,work,cut,state.staff?.[d.i],state.reduced);
     }

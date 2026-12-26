@@ -1,102 +1,115 @@
-/* 本地公仔动画。只读当前员工的情绪、说话时间和短暂的成交动作。 */
+/* 肩、肘、手腕使用两段逆运动学。表情是眼睑、下颌、嘴角和眉部四组局部权重。 */
 import {desks,clamp,distance,mix} from './office-floor.js';
 import {JOINTS,pose,mul} from './office-model.js';
 import {persona} from './office-personality.js';
+import {shoulder,collar} from './office-wardrobe.js';
 
 const sin=Math.sin,cos=Math.cos;
-const ease=(t)=>{const v=clamp(t,0,1);return v*v*(3-2*v);};
+const ease=t=>{const v=clamp(t,0,1);return v*v*(3-2*v);};
+const upper=.344,fore=.313,thigh=.475,shin=.475;
 
-// 两段等长手臂由肩膀和手腕定位。肘部向外下方弯曲，手腕不会拉长袖子。
-function sleeve(out,root,m,x,y,z,dx,dy,dz) {
-  const pitch=Math.atan2(Math.hypot(dx,dz),dy);
-  pose(x,y,z,Math.atan2(dx,dz),pitch,0,m);
-  mul(root,m,out);
-}
-function arm(parts,j,side,target,m) {
-  const x=.266*side,y=.394,z=.02;
-  const vx=target[0]-x,vy=target[1]-y,vz=target[2]-z;
-  const length=Math.max(.001,Math.hypot(vx,vy,vz));
-  const ux=vx/length,uy=vy/length,uz=vz/length;
-  const reach=Math.min(.718,length);
-  const pole=side*.67*ux-uy-.15*uz;
-  const px=side*.67-pole*ux,py=-1-pole*uy,pz=-.15-pole*uz;
-  const drop=Math.sqrt(.36**2-(reach/2)**2)/Math.max(.001,Math.hypot(px,py,pz));
-  const a=x+ux*reach/2+px*drop,b=y+uy*reach/2+py*drop,c=z+uz*reach/2+pz*drop;
-  const hx=x+ux*reach,hy=y+uy*reach,hz=z+uz*reach;
-  sleeve(parts[9+j],parts[0],m,x,y,z,a-x,b-y,c-z);
-  sleeve(parts[11+j],parts[0],m,a,b,c,hx-a,hy-b,hz-c);
-  pose(hx,hy,hz,-side*.15,target[3],side*target[4],m);
-  mul(parts[0],m,parts[13+j]);
-  pose(-side*.035,.062,.004,0,1.94*(1-target[5]),0,m);
-  mul(parts[13+j],m,parts[15+j]);
+function rig(group,i) {
+  const part=Array.from({length:JOINTS},(_,j)=>group.bones.subarray(j*16,(j+1)*16));
+  const m=new Float32Array(16);
+  const width=shoulder(i),height=collar(i);
+  const child=(to,root,x,y,z,yaw,pitch,roll)=>{
+    pose(x,y,z,yaw,pitch,roll,m);
+    mul(root,m,part[to]);
+  };
+  function sleeve(slot,x,y,z,dx,dy,dz) {
+    child(slot,part[0],x,y,z,Math.atan2(dx,dz),Math.atan2(Math.hypot(dx,dz),dy),0);
+  }
+  // 手肘朝下、向外收。手够不到时截到最大臂展，前臂长度保持不变。
+  function arm(j,side,target,walking=false) {
+    const x=width*side,y=height,z=.006;
+    const vx=target[0]-x,vy=target[1]-y,vz=target[2]-z;
+    const length=Math.max(.001,Math.hypot(vx,vy,vz));
+    const ux=vx/length,uy=vy/length,uz=vz/length;
+    const reach=clamp(length,upper-fore+.001,upper+fore-.0002);
+    const out=side*(walking?.17:.37),back=walking?-1.3:-.42;
+    const pole=out*ux-uy+back*uz;
+    const px=out-pole*ux,py=-1-pole*uy,pz=back-pole*uz;
+    const along=(reach*reach+upper*upper-fore*fore)/(2*reach);
+    const drop=Math.sqrt(Math.max(0,upper*upper-along*along))/Math.max(.001,Math.hypot(px,py,pz));
+    const a=x+ux*along+px*drop,b=y+uy*along+py*drop,c=z+uz*along+pz*drop;
+    const hx=x+ux*reach,hy=y+uy*reach,hz=z+uz*reach;
+    sleeve(9+j,x,y,z,a-x,b-y,c-z);
+    sleeve(11+j,a,b,c,hx-a,hy-b,hz-c);
+    const raised=ease((1.53-target[3])*.96);
+    const twist=walking?-1.18:.17+raised*(1.37+target[6]*.67+.56*ease((target[5]-.5)*2));
+    child(13+j,part[0],hx,hy,hz,-side*twist,target[3],side*target[4]);
+    for(let h=0;h<2;h++){
+      const slot=15+2*h+j,curl=target[5+h];
+      child(slot,part[13+j],0,.087,0,0,1.39*curl,0);
+      child(slot+4,part[slot],0,.044,0,0,1.81*curl,0);
+    }
+    const grip=target[6];
+    child(23+j,part[13+j],-side*.03,.038,.008,side*.3,.36+.43*grip,side*(.47-.71*grip));
+  }
+  function leg(j,side,base,yaw,pitch,knee,foot) {
+    child(2+j,base,side*.098,0,0,yaw,pitch,0);
+    child(4+j,part[2+j],0,-thigh,0,0,knee-pitch,0);
+    child(6+j,part[4+j],0,-shin,0,0,foot-knee,0);
+  }
+  return {part,arm,leg,child,height};
 }
 
-// 横向距离、高度、前伸、手腕俯仰、摆动、食指伸展。各策略有自己的惯用动作。
+// 手腕的外移、高度、前伸、俯仰、侧倾、食指和其余三指弯曲量。
 function signature(name,t) {
-  const w=sin(t*7.6),bob=cos(t*5.5);
+  const w=sin(t*5.7),beat=cos(t*4.5);
   switch(name) {
-    case 'watch':return [.12,.541+.03*bob,.493,1.2,1.19,0];
-    case 'chin':return [.154,.567,.357,.45,.62,.6];
-    case 'pump':return [.59+.03*w,.787+.114*bob,.308,.2,.32,0];
-    case 'beat':return [.386,.564+.112*w,.46,.9+.33*bob,.55,.6];
-    case 'glasses':return [.374,.796,.388,.06,.21,1];
-    case 'one':return [.495,.737+.026*bob,.39,.04,.07,1];
-    case 'calm':return [.308,.491+.04*bob,.484,1.44,.05,.18];
-    case 'count':return [.411,.609,.449,.31,.29*w,1];
-    case 'launch':return [.395,.561+.064*w,.68,.94,-.17,1];
-    case 'temple':return [.462,.803,.245,.09,.48,1];
-    case 'salute':return [.434,1.084,.302,.15,1.22,.94];
-    case 'headset':return [.578,.877,.113,.1,.4,.5];
-    default:return [.6,.788,.282,.2,.56*w,.38];
+    case 'watch':return [.071,.422+.011*beat,.304,1.38,1.07,.52,.57];
+    case 'chin':return [.086,.53,.174,.06,-.22,.48,.78];
+    case 'pump':return [.246,.522+.056*beat,.204,.22,.11,.96,.97];
+    case 'beat':return [.183,.444+.033*w,.372,.99+.22*beat,.18,.06,.59];
+    case 'glasses':return [.134,.625,.161,.30,-.01,.07,.81];
+    case 'one':return [.202,.528+.012*beat,.285,.04,.04,0,.88];
+    case 'calm':return [.144,.4+.016*beat,.346,1.32,.09,.19,.21];
+    case 'count':return [.174,.51,.328,.31,.17*w,.08,.74];
+    case 'launch':return [.163,.412+.021*w,.478,1.21,-.18,.04,.72];
+    case 'temple':return [.163,.641,.093,.25,.08,.12,.45];
+    case 'salute':return [.203,.621,.227,.13,.42,.26,.29];
+    case 'headset':return [.182,.591,.061,.12,.15,.25,.46];
+    default:return [.24,.57,.248,.23,.24*w,.17,.19];
   }
 }
 
-function hands(role,act,clock,main) {
+function hands(role,act,clock,main,rest) {
   const t=act.age*role.tempo;
-  const punch=Math.pow(Math.max(0,sin(8.4*t)),2);
+  const press=Math.max(0,sin(8.4*t))**2;
   const {energy,signature:name}=role;
-  const brisk=sin(t*7.7),beat=sin(t*5.3),habit=signature(name,clock);
+  const brisk=sin(t*7.3),beat=sin(t*5.3),habit=signature(name,clock);
   if (act.kind==='buy') {
-    // 先抬腕，再落到键盘上。另一手保留各自的习惯。
-    if (!main) {
-      if(name==='beat' || name==='headset')return [.19,.39-.049*brisk,.618,1.56,.21,.58];
-      return [.214,.339+energy*.19*(1-punch),.611-.108*(1-punch),1.39,.12,.38];
-    }
-    if(t<.88) return habit;
-    const strike=ease((t-.88)*2.7);
-    const target=[.27+.072*punch,.331+energy*.107*(1-punch),.636-.07*(1-punch),1.45,.21,.74];
-    return target.map((v,i)=>mix(habit[i],v,strike));
+    // 先做惯用手势，再确认下单。
+    const key=[.152,.338+.026*(1-press),.422,1.6,.01,.18,.12];
+    if (!main)return name==='beat'||name==='headset'?key:rest;
+    const strike=ease((t-.51)*2.9);
+    return key.map((v,j)=>mix(habit[j],v,strike));
   }
   if (act.kind==='sell') {
-    const sweep=ease((sin(t*5.6-1.27)+1)*.5);
-    if (!main)return [.208,.36+.092*(1-sweep),.582,1.21,.18,0];
-    const flick=[.18+.44*sweep,.45+.169*energy*sweep,.53-.19*sweep,.9,.73-sweep,.98];
-    return flick.map((v,i)=>mix(v,habit[i],ease((act.age-.8)*1.93)));
+    if (!main)return rest;
+    const swipe=ease((sin(t*4.9-1.27)+1)*.5);
+    const mark=[.111+.18*swipe,.391+.075*energy*swipe,.372-.097*swipe,1.16,.3-swipe*.55,.12,.46];
+    return mark.map((v,j)=>mix(v,habit[j],ease((act.age-.82)*1.93)));
   }
   if(act.kind==='win') {
     if (main && ['one','salute','headset','glasses','watch'].includes(name))return habit;
-    if (name==='calm' || name==='chin' || name==='count')return [.16+.062*beat,.557,.436,.4,.59+.26*beat,.03];
-    if (!main && energy<.8) return [.292,.53+.08*beat,.475,1.1,.16,.13];
-    if (!main && name==='beat')return habit;
-    return [.578,.643+energy*(.248+.179*brisk),.276,.125,.21+.31*sin(t*6.4),0];
+    if (!main && (energy<.89||name==='beat'))return rest;
+    if (name==='calm'||name==='chin'||name==='count')return [.153,.474,.271,.31,.43+.21*beat,.32,.77];
+    return [.239,.477+energy*(.056+.062*brisk),.201,.29,.13+.091*sin(t*6.4),.97,.98];
   }
-  if(main && ['glasses','headset','chin','temple'].includes(name))return habit;
-  if(main) return energy>.82 ? [.425,.921+.025*beat,.423,.37,.96,0] :
-    [.173,.552,.409,.61,.83,.13];
-  return [.235,.333,.568,1.33,.27,0];
+  if(!main)return rest;
+  if(['glasses','headset','chin','temple'].includes(name))return habit;
+  return energy>.82?[.163,.618+.013*beat,.157,.31,.07,.18,.32]:[.106,.523,.18,.03,-.12,.69,.78];
 }
 
 export function puppeteer(group,i) {
   const d=desks[i],k=d.side,x=d.x+.407*k,z=d.z-.846;
-  const part=Array.from({length:JOINTS},(_,j)=>group.bones.subarray(j*16,(j+1)*16));
-  const m=new Float32Array(16);
+  const {part,arm,leg,child,height}=rig(group,i);
+  const expression=group.expression;
   let turn=0,hidden=true;
-  function feature(slot,dx,dy,dz,yaw,pitch,roll,sx=1,sy=1) {
-    pose(dx,dy,dz,yaw,pitch,roll,m);
-    for(let j=0;j<3;j++) {m[j]*=sx;m[4+j]*=sy;}
-    mul(part[1],m,part[slot]);
-  }
   return function animate(t,dt,player,active,working,cut,actor,reduced) {
+    group.featured=active;
     group.shown=!cut;
     if (cut) {hidden=true;return;}
     const role=actor?.role||persona('');
@@ -104,67 +117,84 @@ export function puppeteer(group,i) {
     const near=distance(player,d.goal)<1.94;
     const talk=actor?.talk??-1, speaking=talk>=0 && !reduced;
     const welcome=active || near || speaking;
-    const a=active?.283*k:near?clamp(Math.atan2(player.x-x,player.z-z),-.87,.87):-.384*k;
+    const a=active?.185*k:near?clamp(Math.atan2(player.x-x,player.z-z),-.87,.87):-.59*k;
     turn=hidden || reduced?a:mix(turn,a,1-Math.exp(-8*dt));hidden=false;
     const clock=(reduced?0:t)*role.tempo+3.91*i;
-    const breath=reduced?0:sin(clock*2.08);
+    const breath=reduced?0:sin(clock*1.89);
     const energy=role.energy;
     const habit=(clock+1.44)%(8.37+i*.16);
-    const greet=speaking?ease(talk*3.8)*ease((2.57/role.tempo-talk)*2.6):0;
-    const rest=reduced || welcome?0:ease(habit*2.3)*ease((1.88-habit)*2.3);
+    const greet=speaking?ease(talk*3.5)*ease((2.53/role.tempo-talk)*2.6):0;
+    const rest=reduced || welcome?0:ease(habit*2.1)*ease((1.96-habit)*2.1);
     const amount=act&&!reduced?act.mix:0;
     const gesture=Math.max(greet,rest)*(1-amount);
     const win=act?.kind==='win'?amount:0, loss=act?.kind==='loss'?amount:0;
     const buy=act?.kind==='buy'?amount:0,sell=act?.kind==='sell'?amount:0;
-    const pulse=sin((act?.age||0)*7.7*role.tempo);
+    const pulse=sin((act?.age||0)*6*role.tempo);
     const joy=win*energy,down=loss*energy;
     const moodNow=mood*(1-amount)+win-loss;
-    const glance=gesture*(role.signature==='watch'?.25:role.signature==='calm'?.17:.01);
-    const incline=down*.132+.13*buy-.06*joy;
-    const rise=joy*(.049+.05*pulse)-down*.049+.008*breath;
-    const sway=sin(clock*4.9)*(.044*sell+.016*greet);
-    const torsoYaw=.42*turn-.03*k;
-    pose(x,.648+rise,z,torsoYaw,incline,sway,part[0]);
-    const tilt=welcome?-.048:working?.168:.087;
-    const nod=speaking?.054*sin(talk*6.25*role.tempo)+.022*sin(11*talk):.025*breath;
-    const pitch=tilt+nod+glance+down*.255-joy*.15+buy*.115*(1+pulse)-moodNow*.041;
-    const yaw=turn+.034*breath+.16*sell*pulse+.117*loss*sin(clock*5);
-    const roll=.022*breath+(.073*greet-.123*down+.113*joy*pulse)*k;
-    pose(x-sway*.71,1.598+rise+breath*.007,z+.81*incline,yaw,pitch,roll,part[1]);
+    const glance=rest*(role.signature==='watch'?.22:role.signature==='calm'?.12:0);
+    const incline=.025+.093*down+.073*buy-.069*joy;
+    const rise=joy*(.012+.017*pulse)-down*.011+.004*breath;
+    const sway=sin(clock*4.9)*(.026*sell+.012*greet);
+    const torsoYaw=.39*turn-.026*k;
+    pose(x,.68,z,-.134*k,0,0,part[8]);
+    pose(x,.68+rise,z,torsoYaw,incline,sway,part[0]);
+    const tilt=welcome?-.026:working?.079:.041;
+    const nod=speaking?.048*sin(talk*5.63*role.tempo)+.015*sin(11*talk):.013*breath;
+    const pitch=tilt+nod+glance+down*.145-joy*.102+buy*.081*(1+pulse)-moodNow*.018;
+    const yaw=turn+.026*breath+.116*sell*pulse+.078*loss*sin(clock*4.3);
+    const roll=.014*breath+(.048*greet-.082*down+.046*joy*pulse)*k;
+    child(1,part[0],0,height+.246,.038,yaw-torsoYaw,pitch-incline,roll);
 
     const tick=clock%(3.23+i*.086);
-    const blink=reduced?0:ease(1-Math.abs(tick-.13)/.112);
-    const aperture=(1-.88*blink)*(1+.14*buy-.27*loss-.42*win+.077*moodNow);
-    const gaze=(welcome?0:-.011*k)+.006*breath;
-    const mouth=speaking?.35+.58*Math.abs(sin(talk*11.6*role.tempo)*cos(talk*4.3)):0;
-    const open=Math.max(mouth,win*(.75+.19*pulse),sell*.43,buy*.22);
-    const smile=.09+.29*moodNow+.13*greet+.21*win-.2*loss;
-    const laugh=ease(win*2-.7),sparkle=win*(1+.19*pulse);
-    feature(8,0,-.164,.346,0,.44,0,.28+.86*open,.096+.904*open);
-    if(loss>.03)feature(21,-k*.369,.099-.19*(act.age%1.16),.272,-k*.312,0,-k*.14,loss,loss);
-    else part[21].set(part[1]);
+    const blink=reduced?0:ease(1-Math.abs(tick-.13)/.117);
+    const mouth=speaking?.15+.8*Math.abs(sin(talk*12.2*role.tempo)*cos(talk*4.3)):0;
+    expression[0]=Math.max(blink,.25*win+.14*loss);
+    expression[1]=Math.max(mouth,win*(.31+.15*pulse),sell*.1);
+    expression[2]=.27*moodNow+.18*greet*(1-amount)+.48*win-.35*loss;
+    expression[3]=.51*buy+.26*sell+.32*greet*(1-amount)-.66*loss+.19*win;
     for(let j=0;j<2;j++) {
-      const s=j*2-1;
-      feature(2+j,.158*s+gaze,-.031+.007*moodNow,.347-s*gaze*.35-.082*laugh,s*.286,0,
-        s*.14*win,1+.19*blink,aperture);
-      if (laugh>.05)feature(17+j,.159*s,-.031,.355,s*.398,0,.05*s,laugh,laugh);
-      else part[17+j].set(part[1]);
-      if(sparkle>.04)feature(19+j,s*(.606+.042*pulse),.246+.13*s*k+.042*pulse,.232,0,0,.31*pulse,sparkle,sparkle);
-      else part[19+j].set(part[1]);
-      const arch=-.045+.135*moodNow+.3*(buy+sell)-.36*loss;
-      feature(4+j,.157*s,.084+.026*win+.012*sell-.025*buy,.344,s*.31,0,s*arch);
-      feature(6+j,0,-.166,.345,0,.436,s*smile,(1+.2*win)*(1-.49*open),1);
-      const main=s===k,beat=sin(clock*15.2+j*2.85);
-      const target=[.22,.339+(working && !welcome?.026*beat:0),.598,.5*Math.PI,.12,.16];
+      const s=j*2-1,main=s===k,beat=sin(clock*14.7+j*2.85);
+      leg(j,s,part[8],s*.087,-1.335,.118+.054*s,0);
+      const tap=working && !welcome && !reduced?.008*beat:0;
+      const target=[.137,.335+tap,.404,1.59,.006,.119,.18];
       const reach=(to,blend)=>{
-        for(let h=0;h<6;h++)target[h]=mix(target[h],to[h],blend);
+        for(let h=0;h<7;h++)target[h]=mix(target[h],to[h],blend);
       };
       if(gesture && (main || role.signature==='beat' || role.signature==='calm')) {
         reach(signature(role.signature,clock+j*.41),gesture);
       }
-      if(amount)reach(hands(role,act,clock,main),amount);
+      if(amount)reach(hands(role,act,clock,main,target),amount);
+      // 前倾时保留键盘的世界高度，避免手指随躯干一起穿进桌面。
+      target[1]+=(target[2]*incline-rise+.012*down)*ease((.465-target[1])/.098);
       target[0]*=s;
-      arm(part,j,s,target,m);
+      arm(j,s,target);
+    }
+  };
+}
+
+export function walkCycle(group) {
+  const {part,arm,leg,child,height}=rig(group,12);
+  return function animate(player,t,visible) {
+    group.shown=visible;
+    if(!visible)return;
+    const {x,z,angle,stride,moving}=player;
+    const walk=sin(stride)*moving,breath=sin(t*1.71);
+    const hip=1.018-.081*walk*walk;
+    pose(x,hip,z,angle-.089*walk,0,0,part[8]);
+    pose(x,hip+.003*breath,z,angle+.107*walk,.039*moving,.018*walk,part[0]);
+    child(1,part[0],0,height+.246,.036,.032*breath-.093*walk,.014,.01*walk);
+    group.expression[0]=ease(1-Math.abs(t%4.05-.12)/.11);
+    for(let j=0;j<2;j++){
+      const s=j*2-1,step=s*walk;
+      // 摆动脚在前移中段离地，支撑脚贴地。髋、膝由脚跟落点反推。
+      const lift=Math.max(0,s*cos(stride))*moving;
+      const forward=.39*step;
+      const h=hip-.09-.138*lift;
+      const base=Math.atan2(-forward,h);
+      const bend=Math.acos(clamp(Math.hypot(h,forward)/(thigh+shin),0,1));
+      leg(j,s,part[8],s*.064,base-bend,base+bend,.26*lift);
+      arm(j,s,[s*.286,-.085+.055*step*step,.038-.24*step,3.06+.218*step,.035,.18,.24],true);
     }
   };
 }

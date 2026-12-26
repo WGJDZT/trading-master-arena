@@ -1,4 +1,5 @@
 import {ID, unit, sunMatrix, Mesh, JOINTS} from './office-model.js';
+import {distantIndices} from './office-surface.js';
 
 const skyVertex = `#version 300 es
 out vec2 grid;
@@ -24,6 +25,26 @@ void main(){
     (.32*pow(glow,12.)+.3*pow(glow,165.)+.72*smoothstep(.9984,.9987,glow));
   pixel=vec4(sky,1.);
 }`;
+// 工位特写只给后排虚焦。前景人物、桌面和屏幕仍按原分辨率绘制。
+const lensPixel = `#version 300 es
+precision highp float;
+in vec2 grid;
+uniform sampler2D background;
+uniform vec2 radius;
+uniform float amount;
+out vec4 pixel;
+void main(){
+  vec2 uv=grid*.5+.5;
+  vec2 a=radius*1.385,b=radius*3.231,c=radius*5.136;
+  vec3 color=texture(background,uv).rgb*.2;
+  color+=.29*(texture(background,uv+a).rgb+texture(background,uv-a).rgb);
+  color+=.096*(texture(background,uv+b).rgb+texture(background,uv-b).rgb);
+  color+=.014*(texture(background,uv+c).rgb+texture(background,uv-c).rgb);
+  vec3 haze=vec3(.13,.18,.24);
+  float l=dot(color,vec3(.2126,.7152,.0722));
+  color=mix(color,mix(vec3(l),color,.77)*.72+haze*.24,amount);
+  pixel=vec4(color,1.);
+}`;
 const depthVertex = `#version 300 es
 layout(location=0) in vec3 pos;
 uniform mat4 lightMatrix, model;
@@ -39,6 +60,8 @@ layout(location=1) in vec3 normal;
 layout(location=2) in vec3 paint;
 layout(location=3) in vec2 tex;
 layout(location=4) in float type;
+layout(location=5) in vec4 flex;
+uniform vec4 expression;
 uniform mat4 camera, model, lightMatrix;
 uniform mat4 joints[${JOINTS}];
 out vec3 rgb, world, n, sunCoord;
@@ -47,11 +70,18 @@ flat out int mat;
 void main(){
   int code=int(type+.5);
   mat4 transform=model;
-  if(code>=16) transform=joints[(code>>4)-1];
-  vec4 p=transform*vec4(pos,1.);
+  vec3 point=pos;
+  if(code>=16){
+    transform=joints[(code>>4)-1];
+    point.y+=dot(flex,expression);
+  }
+  vec4 p=transform*vec4(point,1.);
   world=p.xyz; n=mat3(transform)*normal; uv=tex;
   sunCoord=(lightMatrix*vec4(p.xyz+n*.013,1.)).xyz*.5+.5;
   rgb=paint; mat=code&15;
+  // 关节网格的印刷材质取自服装图集，普通实色用于皮肤。
+  if(code>=16 && mat==12)mat=17;
+  if(code>=16 && mat==0 && paint.r>.59)mat=16;
   gl_Position=camera*p;
 }`;
 const pixel = `#version 300 es
@@ -62,7 +92,7 @@ in vec2 uv;
 flat in int mat;
 uniform vec3 eye, sun;
 uniform float night;
-uniform sampler2D screen;
+uniform sampler2D screen, portrait, outfits;
 uniform sampler2DShadow shadows;
 uniform float texel;
 out vec4 pixel;
@@ -88,6 +118,36 @@ void main(){
   vec3 delta=eye-world;
   float dist=length(delta);
   vec3 view=delta/dist;
+  // 面部图集本身带有柔光。在鼻梁、耳侧和下颌保留室内明暗，夜间有屏幕补光。
+  if(mat>=14){
+    vec3 key=normalize(vec3(-.46,.64,.6));
+    float diff=dot(key,normal);
+    float wrap=clamp(.57+.43*diff,0.,1.);
+    float edge=pow(1.-clamp(dot(view,normal),0.,1.),3.);
+    vec3 tint=mix(vec3(1.,.987,.97),vec3(.84,.895,1.),night);
+    vec3 color;
+    if(mat==17){
+      color=texture(outfits,uv).rgb*rgb*(.66+.414*wrap);
+    }else if(mat==16){
+      float facing=clamp(dot(view,normal),0.,1.);
+      float mask=.42+.48*wrap+.14*facing;
+      color=rgb*mask+vec3(.033,.013,.005)*(1.-wrap);
+      color+=.029*pow(max(dot(normal,normalize(view+key)),0.),15.);
+    }else if(mat==14){
+      vec3 photo=texture(portrait,uv).rgb;
+      // 发际线缝合处同时采样鬓角和后脑，侧视时不露出直边。
+      color=rgb.r<0. ? mix(texture(portrait,vec2(-rgb.r,rgb.g)).rgb,photo*.78,rgb.b) : photo*rgb;
+      color*=.735+.34*wrap;
+      color+=.028*pow(max(0.,dot(normal,normalize(key+view))),18.);
+    }else{
+      float strand=fract(uv.x*159.+.88*sin(uv.y*8.+uv.x*42.));
+      float glint=1.-smoothstep(.0,.24,abs(normal.y-.47-.14*normal.x));
+      color=rgb*(.61+.46*wrap)+(.026+.062*glint)*(.42+.58*strand)*wrap;
+    }
+    color+=vec3(.92,.83,.72)*edge*(mat==16?.012:.047);
+    pixel=vec4(color*tint,1.);
+    return;
+  }
   if(mat==6 || mat==13){
     vec2 q=uv*2.-1.;
     float f=clamp(1.-dot(q,q),0.,1.);
@@ -184,8 +244,9 @@ export function renderer(canvas,quality) {
     stencil:false,preserveDrawingBuffer:false,powerPreference:'low-power'});
   if (!gl) throw Error('当前环境未提供 WebGL 2');
   const sky=program(gl,skyVertex,skyPixel,'right up back lens night');
+  const lens=program(gl,skyVertex,lensPixel,'background radius amount');
   const depth=program(gl,depthVertex,depthPixel,'model lightMatrix');
-  const lit=program(gl,vertex,pixel,'model camera eye night sun lightMatrix screen shadows texel joints');
+  const lit=program(gl,vertex,pixel,'model camera eye night sun lightMatrix screen shadows texel joints portrait outfits expression');
   const sun=unit([-.84,1.02,-.54]), matrix=sunMatrix(sun);
   const groups=[], buffers=[];
   const size=quality==='low'?1024:2048;
@@ -214,6 +275,24 @@ export function renderer(canvas,quality) {
   edges();
   gl.texStorage2D(gl.TEXTURE_2D,12,gl.RGBA8,2048,2048);
   parameter(gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  const cast=[gl.createTexture(),gl.createTexture()];
+  cast.forEach((texture,i)=>{
+    gl.activeTexture(gl.TEXTURE2+i);
+    gl.bindTexture(gl.TEXTURE_2D,texture);
+    edges();
+    parameter(gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([211,158,132,255]));
+  });
+  gl.activeTexture(gl.TEXTURE0);
+  function uploadCast(sheets) {
+    sheets.forEach((img,i)=>{
+      gl.activeTexture(gl.TEXTURE2+i);
+      gl.bindTexture(gl.TEXTURE_2D,cast[i]);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    });
+    gl.activeTexture(gl.TEXTURE0);
+  }
   gl.enable(gl.CULL_FACE);
   gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
 
@@ -233,18 +312,37 @@ export function renderer(canvas,quality) {
       gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i,count,gl.FLOAT,false,48,[0,12,24,36,44][i]);
     });
-    buffer(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(g.indices));
-    const group={vao,count:g.indices.length,model:ID,shown:true,shadow:true,...options};
+    if (g.flex) {
+      const weights=new Float32Array(g.count*4);
+      weights.set(g.flex);
+      buffer(gl.ARRAY_BUFFER,weights);
+      gl.enableVertexAttribArray(5);
+      gl.vertexAttribPointer(5,4,gl.FLOAT,false,16,0);
+    }
+    const far=distantIndices(g),count=g.indices.length;
+    const small=g.count<65535;
+    const indices=small?new Uint16Array(count+far.length):new Uint32Array(count+far.length);
+    indices.set(g.indices);
+    indices.set(far,count);
+    buffer(gl.ELEMENT_ARRAY_BUFFER,indices);
+    const group={vao,count,far:far.length,offset:count*indices.BYTES_PER_ELEMENT,
+      type:small?gl.UNSIGNED_SHORT:gl.UNSIGNED_INT,model:ID,shown:true,shadow:true,...options};
     groups.push(group);
     gl.bindVertexArray(null);
     return group;
   }
 
-  function draw(g,program) {
+  function draw(g,program,cam) {
     gl.bindVertexArray(g.vao);
-    if(g.bones)gl.uniformMatrix4fv(program.joints,false,g.bones);
+    let far=false;
+    if(g.bones) {
+      gl.uniformMatrix4fv(program.joints,false,g.bones);
+      gl.uniform4fv(program.expression,g.expression);
+      const m=g.bones,e=cam.eye;
+      far=g.far && !g.featured && (e[0]-m[12])**2+(e[1]-m[13])**2+(e[2]-m[14])**2>45;
+    }
     gl.uniformMatrix4fv(program.model,false,g.model);
-    gl.drawElements(gl.TRIANGLES,g.count,gl.UNSIGNED_INT,0);
+    gl.drawElements(gl.TRIANGLES,far?g.far:g.count,g.type,far?g.offset:0);
   }
   function upload(surface,regions) {
     gl.activeTexture(gl.TEXTURE0);
@@ -292,9 +390,59 @@ export function renderer(canvas,quality) {
 
     gl.depthFunc(gl.LESS);
   }
+  let backdrop=null;
+  const clearDepth=new Float32Array([1]);
+  function focusBuffer() {
+    const w=Math.max(2,Math.ceil(canvas.width*.33)),h=Math.max(2,Math.ceil(canvas.height*.33));
+    if(!backdrop)backdrop={
+      fb:gl.createFramebuffer(),depth:gl.createRenderbuffer(),color:gl.createTexture(),
+      horizontal:gl.createFramebuffer(),filtered:gl.createTexture()
+    };
+    const b=backdrop;
+    gl.bindFramebuffer(gl.FRAMEBUFFER,b.fb);
+    if(w!==b.w || h!==b.h){
+      b.w=w;b.h=h;
+      function attach(fb,texture,slot) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+        gl.activeTexture(slot);
+        gl.bindTexture(gl.TEXTURE_2D,texture);
+        edges();
+        parameter(gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,texture,0);
+      }
+      attach(b.horizontal,b.filtered,gl.TEXTURE5);
+      const first=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
+      attach(b.fb,b.color,gl.TEXTURE4);
+      gl.bindRenderbuffer(gl.RENDERBUFFER,b.depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,w,h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,b.depth);
+      b.ready=first && gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
+      gl.activeTexture(gl.TEXTURE0);
+    }
+    if(!b.ready){gl.bindFramebuffer(gl.FRAMEBUFFER,null);return false;}
+    gl.viewport(0,0,w,h);
+    gl.clearBufferfv(gl.DEPTH,0,clearDepth);
+    return true;
+  }
   function paint(cam,night,cheap) {
-    gl.viewport(0,0,canvas.width,canvas.height);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
+    // 在首次进入大厅时分配一次，靠近工位时复用，尺寸改变后才重建。
+    if(!backdrop && !cam.close){
+      if(focusBuffer()){
+        // 与首次绘制大厅一起预热镜头着色器，避免第一次抵达工位才编译。
+        gl.bindFramebuffer(gl.FRAMEBUFFER,backdrop.horizontal);
+        gl.viewport(0,0,1,1);
+        gl.useProgram(lens.id);
+        gl.uniform1i(lens.background,4);
+        gl.drawArrays(gl.TRIANGLES,0,3);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    }
+    const close=cam.close>0 && focusBuffer();
+    if(!close) {
+      gl.viewport(0,0,canvas.width,canvas.height);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+    }
     gl.enable(gl.DEPTH_TEST);
     gl.useProgram(lit.id);
     gl.uniformMatrix4fv(lit.camera,false,cam.vp);
@@ -304,26 +452,56 @@ export function renderer(canvas,quality) {
     gl.uniform1f(lit.night,night);
     gl.uniform1i(lit.screen,0);
     gl.uniform1i(lit.shadows,1);
+    gl.uniform1i(lit.portrait,2);
+    gl.uniform1i(lit.outfits,3);
     gl.uniform1f(lit.texel,depthReady && !cheap ? 1/size : 0);
-    for (const g of groups) if (g.shown && !g.alpha) draw(g,lit);
+    for (const g of groups) if (g.shown && !g.alpha && !(close && g.featured)) draw(g,lit,cam);
     gl.depthMask(false);
     horizon(cam,night);
     gl.useProgram(lit.id);
     gl.enable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
-    for (const g of groups) if (g.shown && g.alpha) draw(g,lit);
+    for (const g of groups) if (g.shown && g.alpha) draw(g,lit,cam);
     gl.depthMask(true);
     gl.enable(gl.CULL_FACE);
     gl.disable(gl.BLEND);
+    if(close){
+      const spread=cam.close*.00338;
+      gl.disable(gl.DEPTH_TEST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,backdrop.horizontal);
+      gl.useProgram(lens.id);
+      gl.uniform1i(lens.background,4);
+      gl.uniform2f(lens.radius,spread*canvas.height/canvas.width,0);
+      gl.uniform1f(lens.amount,0);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      gl.viewport(0,0,canvas.width,canvas.height);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.uniform1i(lens.background,5);
+      gl.uniform2f(lens.radius,0,spread);
+      gl.uniform1f(lens.amount,cam.close);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      gl.enable(gl.DEPTH_TEST);
+      gl.useProgram(lit.id);
+      for(const g of groups)if(g.shown && g.featured)draw(g,lit,cam);
+    }
     gl.bindVertexArray(null);
   }
   function dispose(){
     for (const g of groups) gl.deleteVertexArray(g.vao);
     for (const b of buffers) gl.deleteBuffer(b);
-    for (const p of [sky,depth,lit]) gl.deleteProgram(p.id);
+    for (const p of [sky,depth,lit,lens]) gl.deleteProgram(p.id);
+    if(backdrop){
+      gl.deleteRenderbuffer(backdrop.depth);
+      gl.deleteFramebuffer(backdrop.fb);
+      gl.deleteTexture(backdrop.color);
+      gl.deleteFramebuffer(backdrop.horizontal);
+      gl.deleteTexture(backdrop.filtered);
+    }
     gl.deleteFramebuffer(frame);
     gl.deleteTexture(map);gl.deleteTexture(atlas);
+    cast.forEach(texture=>gl.deleteTexture(texture));
     groups.length=0;buffers.length=0;
   }
-  return {build,upload,bake,paint,dispose};
+  return {build,upload,uploadCast,bake,paint,dispose};
 }

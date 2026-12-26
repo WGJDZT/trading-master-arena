@@ -1,10 +1,19 @@
 // node tests/staff_ui.js。模拟快照与关节验证，无浏览器依赖。
 'use strict';
 const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path');
 (async()=>{
-  const {Mesh,JOINTS}=await import('../web/office-model.js');
+  for(const [name,w,h] of [['cast',1086,1448],['outfits',1254,1254]]){
+    const data=fs.readFileSync(path.join(__dirname,'../web/office-'+name+'.webp'));
+    assert.equal(data.toString('ascii',8,16),'WEBPVP8 ');
+    assert.equal(data.readUInt32LE(16)+20,data.length);
+    assert.equal(data.readUInt16LE(26),w);
+    assert.equal(data.readUInt16LE(28),h);
+  }
+  const {Mesh,JOINTS,MAT}=await import('../web/office-model.js');
+  const {distantIndices}=await import('../web/office-surface.js');
   const {desks}=await import('../web/office-floor.js');
-  const {staff}=await import('../web/office-people.js');
+  const {staff,chairman}=await import('../web/office-people.js');
   const {view}=await import('../web/office-play.js');
   const {snapshot,changes}=await import('../web/office-data.js');
   const {persona,briefing,tradeCue,tradeLine,updateActors,performanceAt}=await import('../web/office-personality.js');
@@ -84,30 +93,68 @@ const assert=require('node:assert/strict');
   assert.equal(spokenText('01-09 收盘 1,100.25 元，12.3%'),'01月09日收盘 1100.25 元，百分之12.3');
   const s={focus:0,panel:'worker',page:'fills',seen:new Set(),stars:new Set(),detail:{fills:[f]}};
   const html=panelHTML(b,s);
+  assert.match(html,/data-act="framing"/);
+  assert.doesNotMatch(panelHTML(b,{...s,flat:true}),/data-act="framing"/);
+  const roster=panelHTML(b,{...s,panel:'directory',focus:null,order:'total'});
+  assert.equal((roster.match(/of-idphoto/g)||[]).length,12);
+  const ages=Array.from(roster.matchAll(/(\d+) 岁/g),m=>Number(m[1]));
+  assert.equal(ages.length,12);
+  assert.ok(ages.every(n=>n>=18 && n<=28));
   assert.match(html,/data-replay="3"/);assert.match(html,/data-point="TEST0"/);
   assert.doesNotMatch(html,/<i>0/);
   const h=hintHTML({brief:{id:row.id,line:'<script>示例'}},desks[0],row.name,row);
   assert.match(h,/&lt;script&gt;/);
   assert.doesNotMatch(h,/<script>/);
 
+  const portraits=new Set();
+  function checkModel(mesh) {
+    const used=new Set(),coarse=distantIndices(mesh);
+    let tile,shirt=false;
+    for(let i=11;i<mesh.coords.length;i+=12) {
+      const code=mesh.coords[i],material=code&15;
+      used.add((code>>4)-1);
+      if(material===MAT.print || material===MAT.portrait) {
+        const u=mesh.coords[i-2],v=mesh.coords[i-1];
+        assert.ok(u>=0 && u<=1 && v>=0 && v<=1);
+        const cell=Math.floor(v*4)*4+Math.floor(u*4);
+        tile??=cell;
+        assert.equal(cell,tile);
+        if(material===MAT.print)shirt=true;
+      }
+    }
+    assert.ok(shirt && tile!=null);
+    portraits.add(tile);
+    assert.equal(used.size,JOINTS);
+    assert.ok(mesh.coords.every(Number.isFinite));
+    assert.ok(mesh.flex.length<=4*mesh.count && Array.from(mesh.flex).every(Number.isFinite));
+    for(const idx of [mesh.indices,coarse]){
+      assert.equal(idx.length%3,0);
+      assert.ok(idx.every(k=>Number.isInteger(k)&&k>=0&&k<mesh.count));
+    }
+    assert.ok(coarse.length>0 && coarse.length<mesh.indices.length*.68);
+  }
   for(const d of desks){
     const who=actor.get(ids[d.i]);
     const scene={person:{...d.goal},mode:'third',nearDesk:d.i,listening:true};
     for(const [w,h] of [[390,844],[1440,900],[1280,720]]) {
       const cam=view(scene,w,h,{},.016);
       scene.currentCam=null;
-      const face=cam.project(d.x+.407*d.side,1.6,d.z-.846),boss=cam.project(d.goal.x,1.7,d.goal.z);
+      const face=cam.project(d.x+.407*d.side,1.46,d.z-.846),boss=cam.project(d.goal.x,1.79,d.goal.z);
       assert.ok(face.y>70 && face.y<h*.7 && face.x>0 && face.x<w);
       assert.ok(Math.abs(face.x-boss.x)>w*.11);
+      const panel=w<700?{width:w,height:h*.55}:{width:518,height:h*.8};
+      for(const deskWide of [true,false]){
+        const camera=view({...scene,focus:d.i,deskWide},w,h,panel,.016);
+        const eyes=camera.project(d.x+.407*d.side,1.46,d.z-.789);
+        assert.ok(eyes.x>0 && eyes.x<(w<700?w:w-panel.width));
+        assert.ok(eyes.y>70 && eyes.y<(w<700?h-panel.height:h*.72));
+      }
     }
     let group;
     const engine={build(draw,options){
       assert.equal(group,undefined);
       const mesh=new Mesh();draw(mesh);
-      const used=new Set();
-      for(let i=11;i<mesh.coords.length;i+=12)used.add((mesh.coords[i]>>4)-1);
-      assert.equal(used.size,JOINTS);
-      assert.ok(mesh.coords.every(Number.isFinite));
+      checkModel(mesh);
       return group=options;
     }};
     const animate=staff(engine,d.i);
@@ -116,16 +163,51 @@ const assert=require('node:assert/strict');
       who.talk=.64;who.action=kind?{kind,mix:1,age:.65}:null;
       animate(1,.016,d.goal,true,true,false,who,false);
       assert.ok(group.shown && group.bones.every(Number.isFinite));
+      assert.ok(group.expression.every(Number.isFinite));
+      if(kind==='win')assert.ok(group.expression[2]>.5);
+      if(kind==='loss')assert.ok(group.expression[2]<-.5);
+      if(!kind)assert.ok(group.expression[1]>0);
       assert.equal(group.bones.length,JOINTS*16);
       poses.add(group.bones.join());
     }
     assert.equal(poses.size,5);
+    // 检查成交确认时的食指、其他手指和掌心。允许按键下沉几毫米。
+    const m=group.bones;
+    for(let n=0;n<130;n++){
+      const age=n/60;
+      who.action={kind:'buy',age,mix:Math.min(1,age*3,(2.3-age)*3)};
+      animate(age,1/60,d.goal,true,true,false,who,false);
+      for(const j of [0,1]){
+        for(const [joint,x,y,z] of [[19+j,(j?1:-1)*-.031,.043,.012],[21+j,0,.045,.013],[13+j,0,.07,.021]]){
+          const index=joint*16;
+          const at=k=>m[index+k]*x+m[index+4+k]*y+m[index+8+k]*z+m[index+12+k];
+          if(Math.abs(at(2)-d.z)<.63)assert.ok(at(1)>.884);
+          if(Math.abs(at(0)-d.x-.324*d.side)<.358 && Math.abs(at(2)-d.z+.307)<.116)assert.ok(at(1)>.946);
+        }
+      }
+    }
     animate(1,.016,d.goal,true,true,true,who,false);
     assert.equal(group.shown,false);
     animate(1,.016,d.goal,true,false,false,who,true);
     const still=group.bones.slice();
     animate(12,.016,d.goal,true,false,false,who,true);
     assert.deepEqual(group.bones,still);
+    assert.equal(group.expression[1],0);
   }
-  console.log('staff_ui ok · 12 personalities, trade outcomes, arrival, speech, camera and joints');
+  let chief;
+  const walk=chairman({build(draw,options){
+    if(options.bones){
+      const mesh=new Mesh();draw(mesh);checkModel(mesh);
+      chief=options;
+    }
+    return options;
+  }});
+  assert.equal(portraits.size,13);
+  for(let a=0;a<6.29;a+=.1){
+    walk({x:0,z:0,angle:0,stride:a,moving:1},a,{},true);
+    assert.ok(chief.bones.every(Number.isFinite));
+    const feet=[6,7].map(j=>chief.bones[16*j+13]);
+    assert.ok(Math.abs(Math.min(...feet)-.09)<.005);
+  }
+  console.log('staff_ui ok · 13 distinct adults, pose, expressions, cameras, steps and trade reports');
 })().catch(e=>{console.error(e);process.exitCode=1});

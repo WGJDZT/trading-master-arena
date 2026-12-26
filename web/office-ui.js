@@ -201,7 +201,9 @@ function worker(d,r,s){
   return panel(`${staffName(r)} ${star(r,s)} ${status(r)}`,auto+tabbar,warning+html,foot,s);
 }
 function panel(heading,head,body,foot,s){
-  return `<div class="of-panelhead"><h2>${heading}</h2><div>${tool(s.wide?'shrink':'expand','wide',s.wide?'收起':'展开视图')}
+  const framing=s.panel==='worker'&&!s.flat&&!s.wide?
+    tool(s.deskWide?'people':'cam','framing',s.deskWide?'切换到人物近景':'切换到工位全景'):'';
+  return `<div class="of-panelhead"><h2>${heading}</h2><div>${framing}${tool(s.wide?'shrink':'expand','wide',s.wide?'收起':'展开视图')}
     ${tool('close','close','关闭面板')}</div></div>${head}
     <div class="of-scroll" tabindex="0">${body}</div>${foot?`<div class="of-foot">${foot}</div>`:''}`;
 }
@@ -209,15 +211,21 @@ function orderOptions(d,s) {
   return `<div class="of-switch">${[['i','工号'],['day',d.period],['total','累计盈亏'],['weight','仓位']].map(
     ([k,t])=>tab('order',esc(t),k,k===s.order)).join('')}</div>`;
 }
+// 虚构员工的年龄和照片跟随工号。名册排序不影响工位、角色或交易数据。
+const ages=[23,22,25,24,27,23,26,21,22,25,21,20];
+const portrait=i=>`<span class="of-idphoto" aria-hidden="true"
+    style="background-position:${i%4*100/3}% ${Math.floor(i/4)*100/3}%"></span>`;
 function directory(d,s){
   const list=s.order==='i' ? d.rows : sortRows(d.rows,s.order);
   const links=`<div class="of-shortcuts">${places.slice(12).map((p,j)=>visit(p,icon(['home','dot','book'][j])+p.name)).join('')}</div>`;
-  const rows=list.map(r=>`<div class="of-roster">${star(r,s)}${visit(r,`${staffName(r)}
-      <small>${s.seen.has(r.id)?icon('check'):'未巡'} <span class="of-trait">${persona(r.id).trait}</span></small>
+  const rows=list.map(r=>`<div class="of-roster">${star(r,s)}${visit(r,`${portrait(r.i)}
+      <span class="of-identity"><span>${staffName(r)}</span>
+        <small>${ages[r.i]} 岁 <span class="of-trait">${persona(r.id).trait}</span></small></span>
+      <small class="of-checked">${s.seen.has(r.id)?icon('check'):'未巡'}</small>
       ${r.issue?badge('异常','of-attn'):s.order==='weight'?percent(r.weight,1):amt(s.order==='total'?r.total:r.day)}
       ${icon('right')}`,'of-employee')} </div>`).join('');
   return panel(`员工名册 ${badge(s.seen.size+' / '+d.rows.length+' 已巡')}`,
-    orderOptions(d,s),links+rows,
+    orderOptions(d,s),links+`<div class="of-crew">${rows}</div>`,
     `<button data-act="reset">重置进度</button><button data-act="single">下一位</button><button data-act="tour">${icon('route')} ${s.seen.size===d.rows.length?'再巡一轮':'自动巡场'}</button>`,s);
 }
 

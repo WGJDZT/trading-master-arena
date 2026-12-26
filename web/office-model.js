@@ -72,10 +72,10 @@ export function camera(x,y,z,yaw,pitch,length,fov,width,height,shift=0,lift=0) {
 }
 
 export const MAT = {solid:0, lamp:1, sign:2, rug:3, wood:4, metal:5, shade:6, glass:7,
-  tower:8, floor:9, fabric:10, road:11, print:12, halo:13};
-export const JOINTS=22;
+  tower:8, floor:9, fabric:10, road:11, print:12, halo:13, portrait:14, hair:15};
+export const JOINTS=25;
 const palette=new Map();
-function rgb(s) {
+export function rgb(s) {
   if (palette.has(s)) return palette.get(s);
   const c=typeof s==='number' ? s : parseInt(s.slice(1),16);
   const v=[(c>>16&255)/255,(c>>8&255)/255,(c&255)/255];
