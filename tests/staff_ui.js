@@ -109,10 +109,17 @@ const fs=require('node:fs'),path=require('node:path');
   const portraits=new Set();
   function checkModel(mesh) {
     const used=new Set(),coarse=distantIndices(mesh);
+    const wrists=[[Infinity,-Infinity],[Infinity,-Infinity]];
     let tile,shirt=false;
     for(let i=11;i<mesh.coords.length;i+=12) {
       const code=mesh.coords[i],material=code&15;
-      used.add((code>>4)-1);
+      const joint=(code>>4)-1;
+      used.add(joint);
+      if((joint===13 || joint===14) && material===MAT.portrait){
+        const span=wrists[joint-13],y=mesh.coords[i-10];
+        span[0]=Math.min(span[0],y);
+        span[1]=Math.max(span[1],y);
+      }
       if(material===MAT.print || material===MAT.portrait) {
         const u=mesh.coords[i-2],v=mesh.coords[i-1];
         assert.ok(u>=0 && u<=1 && v>=0 && v<=1);
@@ -123,6 +130,7 @@ const fs=require('node:fs'),path=require('node:path');
       }
     }
     assert.ok(shirt && tile!=null);
+    for(const [min,max] of wrists)assert.ok(min<-.037 && max>.087,'掌面延伸到袖口内');
     portraits.add(tile);
     assert.equal(used.size,JOINTS);
     assert.ok(mesh.coords.every(Number.isFinite));
@@ -132,6 +140,14 @@ const fs=require('node:fs'),path=require('node:path');
       assert.ok(idx.every(k=>Number.isInteger(k)&&k>=0&&k<mesh.count));
     }
     assert.ok(coarse.length>0 && coarse.length<mesh.indices.length*.68);
+  }
+  function checkWrists(m) {
+    for(const joint of [13,14]){
+      // 手掌和前臂的纵轴不能正好相反，否则腕部插值的中点会退化。
+      const j=joint*16+4;
+      const dot=m[j]*m[j-32]+m[j+1]*m[j-31]+m[j+2]*m[j-30];
+      assert.ok(dot>-.98 && dot<=1.00001);
+    }
   }
   for(const d of desks){
     const who=actor.get(ids[d.i]);
@@ -163,6 +179,7 @@ const fs=require('node:fs'),path=require('node:path');
       who.talk=.64;who.action=kind?{kind,mix:1,age:.65}:null;
       animate(1,.016,d.goal,true,true,false,who,false);
       assert.ok(group.shown && group.bones.every(Number.isFinite));
+      checkWrists(group.bones);
       assert.ok(group.expression.every(Number.isFinite));
       if(kind==='win')assert.ok(group.expression[2]>.5);
       if(kind==='loss')assert.ok(group.expression[2]<-.5);
@@ -177,6 +194,7 @@ const fs=require('node:fs'),path=require('node:path');
       const age=n/60;
       who.action={kind:'buy',age,mix:Math.min(1,age*3,(2.3-age)*3)};
       animate(age,1/60,d.goal,true,true,false,who,false);
+      checkWrists(m);
       for(const j of [0,1]){
         for(const [joint,x,y,z] of [[19+j,(j?1:-1)*-.031,.043,.012],[21+j,0,.045,.013],[13+j,0,.07,.021]]){
           const index=joint*16;
@@ -206,6 +224,7 @@ const fs=require('node:fs'),path=require('node:path');
   for(let a=0;a<6.29;a+=.1){
     walk({x:0,z:0,angle:0,stride:a,moving:1},a,{},true);
     assert.ok(chief.bones.every(Number.isFinite));
+    checkWrists(chief.bones);
     const feet=[6,7].map(j=>chief.bones[16*j+13]);
     assert.ok(Math.abs(Math.min(...feet)-.09)<.005);
   }

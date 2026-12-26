@@ -67,16 +67,29 @@ uniform mat4 joints[${JOINTS}];
 out vec3 rgb, world, n, sunCoord;
 out vec2 uv;
 flat out int mat;
+// 将手腕截面从手掌的纵轴平滑转向前臂，避免弯腕时有两层皮肤互相穿插。
+vec3 bend(vec3 v,vec3 axis){
+  float slope=dot(v.xz,axis.xz);
+  return v.y*axis+vec3(v.x,-slope,v.z)-vec3(axis.x,0.,axis.z)*(slope/max(.02,1.+axis.y));
+}
 void main(){
   int code=int(type+.5);
   mat4 transform=model;
   vec3 point=pos;
+  vec3 dir=normal;
   if(code>=16){
-    transform=joints[(code>>4)-1];
+    int joint=(code>>4)-1;
+    transform=joints[joint];
     point.y+=dot(flex,expression);
+    if((joint==13 || joint==14) && point.y<.034){
+      vec3 fore=transpose(mat3(transform))*joints[joint-2][1].xyz;
+      vec3 axis=normalize(mix(fore,vec3(0.,1.,0.),smoothstep(-.034,.034,point.y)));
+      point=bend(point,axis);
+      dir=bend(dir,axis);
+    }
   }
   vec4 p=transform*vec4(point,1.);
-  world=p.xyz; n=mat3(transform)*normal; uv=tex;
+  world=p.xyz; n=mat3(transform)*dir; uv=tex;
   sunCoord=(lightMatrix*vec4(p.xyz+n*.013,1.)).xyz*.5+.5;
   rgb=paint; mat=code&15;
   // 关节网格的印刷材质取自服装图集，普通实色用于皮肤。

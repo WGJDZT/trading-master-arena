@@ -132,7 +132,7 @@ function skull(g,i) {
       const tint=1-.085*side-.25*under*side;
       const f=cos>0?expression(px,y,eye,m,bottom):[0,0,0,0];
       // 唇线分成上下两圈，开口时两圈间的暗面随下颌运动。
-      if(y===m && Math.abs(px)<34) {
+      if(y===m && cos>0 && Math.abs(px)<34) {
         if(mouth.length<(bottom?2:1))mouth.push([]);
         mouth[mouth.length-1].push([x,h+(bottom?-.00004:.00004),depth+.00012,0,bottom?1:0,f]);
       }
@@ -149,33 +149,31 @@ function skull(g,i) {
   scalp(g,i,sections,k,high);
 }
 
-// 颈部从衣领上方取色，沿领口和下巴之间过渡接触阴影。
-export function neck(g,i,uv) {
-  const r=petite(i)?.052:.062;
-  const profile=[[.757,.9,3,.82],[.698,.97,5,.8],[.664,1,6,.86],[.638,1.03,7,.94],
-    [.62,1.063,8,1],[.608,1.083,10,1.01],[.574,1.25,14,.94]];
-  surface(g,profile.map(([y,rx,v,t])=>Array.from({length:24},(_,j)=>{
-    const a=j*Math.PI/12,c=Math.cos(a),s=Math.sin(a);
-    const edge=1-.18*s*s;
-    return [s*r*rx,y,c*r*rx+.007,...uv(i,s*24,v),null,tone(t*edge)];
-  })),skins[i],MAT.print);
+// 复用本人颊侧的一小块干净肤纹，手部不需要额外的贴图。
+export function skinUV(i,x,y) {
+  const [cx,cy]=landmarks[i];
+  return [(cx+46+13*x)/1086,(cy+23+39*y)/1448];
 }
 
 function ear(g,i,s) {
   const [cx,cy]=landmarks[i];
   const rows=[];
   for(let h=0;h<=10;h++) {
-    const row=[],q=h/10,y=-.002-.052*q,r=.003+.009*Math.sin(Math.PI*q)**.54;
-    const x=s*(.079+(1-q)*.005);
-    for(let j=0;j<12;j++){
-      const a=j*Math.PI/6,c=Math.cos(a),v=Math.sin(a);
-      const u=cx+s*(94-4*q)+v*5;
-      row.push([x+v*r,y,.002+c*r*.83,u/1086,(cy+9+q*40)/1448,null,[1,.99,.98]]);
+    const row=[],q=h/10,y=.002-.057*q,r=.002+.010*Math.sin(Math.PI*q)**.44;
+    const x=.077+.005*(1-q),z=-.009+.010*q;
+    for(let j=0;j<16;j++){
+      const a=s*j*Math.PI/8,c=Math.cos(a),v=Math.sin(a);
+      const bowl=bump((c-.09)/.54,(q-.46)/.30)*Math.max(0,v);
+      const fold=bump((v-.4)/.44,(q-.4)/.26)*Math.max(0,c);
+      const shadow=.94-.33*bowl-.32*fold-.09*bump((v+.3)/.25,(q-.4)/.42);
+      const u=cx+s*(93-6*q+v*3-c*2),ear=[u/1086,(cy+12+q*34)/1448];
+      row.push([s*(x+r*(v-.36*c)-.0042*bowl),y,z+r*(c*1.35-.29*v)-.003*fold,
+        ...(petite(i)?skinUV(i,v,q):ear),null,[shadow,shadow*.95,shadow*.93]]);
     }
     rows.push(row);
   }
   surface(g,rows,skins[i],MAT.portrait);
-  if(petite(i))g.oval(s*.081,-.052,.01,.0036,.0036,.0035,i===5?'#e4b475':'#f5eade',8,6,MAT.metal);
+  if(petite(i))g.oval(s*.081,-.052,.006,.0036,.0036,.0035,i===5?'#e4b475':'#f5eade',8,6,MAT.metal);
 }
 
 function grooming(g,i) {
