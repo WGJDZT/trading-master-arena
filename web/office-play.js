@@ -1,0 +1,151 @@
+import {clamp,distance,entry,free,mix,places,route,shortAngle,step,walls} from './office-floor.js';
+import {camera} from './office-model.js';
+
+export function character() {
+  return {x:entry.x,z:entry.z,angle:Math.PI,moving:0,stride:0};
+}
+export function startPath(s,to,seat=null) {
+  const path=route(s.person,to);
+  if (!path) return false;
+  s.steps=path;s.goal=to;s.destination=seat;
+  return true;
+}
+export function cancelPath(s) {
+  s.steps=[];s.goal=null;s.destination=null;
+}
+export function arrive(s) {
+  if (!s.goal) return;
+  const destination=s.destination;
+  Object.assign(s.person,s.goal);
+  if (destination!=null) s.person.angle=Math.PI;
+  cancelPath(s);
+  return destination;
+}
+
+// 方向输入与自动寻路共用一个角色，手动接管时清掉整段旧路径和目标工位。
+export function advance(s,dt,dx,dz,fast=false) {
+  const p=s.person, x=p.x, z=p.z;
+  let arrival, heading, walked=0;
+  if (dx || dz) {
+    cancelPath(s);
+    const yaw=s.mode==='map'||s.flat ? 0 : s.yaw, cos=Math.cos(yaw),sin=Math.sin(yaw);
+    const v=dt*(fast?7.9:4.8)/Math.max(1,Math.hypot(dx,dz));
+    const xMove=(dx*cos+dz*sin)*v, zMove=(dz*cos-dx*sin)*v;
+    Object.assign(p,step(p,xMove,zMove));
+    heading=Math.atan2(xMove,zMove);
+    walked=Math.hypot(p.x-x,p.z-z);
+    s.started=true;
+  } else if(s.goal) {
+    let budget=dt*6.95;
+    while(budget>0 && s.steps.length) {
+      const b=s.steps[0], d=distance(p,b);
+      if (d>.0001) heading=Math.atan2(b.x-p.x,b.z-p.z);
+      if (d<=budget) {
+        p.x=b.x;p.z=b.z;budget-=d;walked+=d;s.steps.shift();
+      } else {
+        p.x=mix(p.x,b.x,budget/d);p.z=mix(p.z,b.z,budget/d);walked+=budget;budget=0;
+      }
+    }
+    if (!s.steps.length) arrival=arrive(s);
+    if (s.mode==='first' && heading!=null && arrival==null) {
+      s.yaw+=shortAngle(heading-Math.PI-s.yaw)*(1-Math.exp(-10*dt));
+    }
+  }
+  if (heading!=null && arrival==null) p.angle+=shortAngle(heading-p.angle)*(1-Math.exp(-15*dt));
+  p.stride+=walked*2.82;
+  p.moving=mix(p.moving,walked>0?1:0,1-Math.exp(-16*dt));
+  return arrival;
+}
+
+function frame(s,w,h,panel) {
+  const {person:p,mode,focus}=s;
+  const small=w<760, ratio=w/h;
+  if (focus!=null) {
+    const d=places[focus], side=panel.width<w*.81;
+    const shift=side ? -Math.min(.58,panel.width/w) : 0;
+    const lift=side ? -.056 : small ? Math.min(.56,panel.height/h-.1) : 0;
+    const seat=d.i<12;
+    const width=side?w-panel.width:w, height=side?h:Math.max(h*.28,h-panel.height);
+    const need=Math.max(1,seat?Math.max(3.8*h/width/3.25,2.35*h/height/3.25):
+      Math.max(8*h/width/6.8,4.7*h/height/6.8));
+    if (seat) return {x:d.x-.05*d.side,y:1.283,z:d.z-.31,yaw:.312*d.side,pitch:.199,length:3.88*need,fov:.824,shift,lift};
+    if (d.i===12) return {x:0,y:2.246,z:-10.95,yaw:0,pitch:.103,length:7.23*need,fov:.951,shift,lift};
+    return {x:d.x,y:1.893,z:d.z-.686,yaw:d.i===13?-.106:.076,pitch:.142,
+      length:5.78*need,fov:.899,shift,lift};
+  }
+  if (mode==='map') {
+    return {x:0,y:.1,z:-.32,yaw:0,pitch:1.157,length:Math.max(35.9,39.1/ratio),fov:.88,shift:0,lift:-.026};
+  }
+  if (mode==='first') {
+    if (s.seated) return {x:0,y:1.947,z:-11.46,yaw:s.yaw-.104-clamp(1.18-ratio,0,.88)*.425,
+      pitch:s.pitch,length:.01,fov:clamp(1.216/ratio,1.216,1.602),shift:0,lift:0};
+    return {x:p.x,y:1.733+p.moving*Math.sin(p.stride*2)*.025,z:p.z,yaw:s.yaw,
+      pitch:s.pitch,length:.036,fov:clamp(1.04/Math.min(1,ratio),1.04,1.38),shift:0,lift:0};
+  }
+  const len=s.zoom;
+  const ahead=len*.246;
+  return {x:p.x-ahead*Math.sin(s.yaw),y:1.13,z:p.z-ahead*Math.cos(s.yaw),yaw:s.yaw,
+    pitch:s.pitch,length:len,fov:clamp(.946/Math.min(1,ratio),.946,1.28),shift:0,lift:-.095};
+}
+
+export function view(s,w,h,panel,dt) {
+  const wanted=frame(s,w,h,panel);
+  const target=s.currentCam ||= {...wanted};
+  let changing=false;
+  for(const k in wanted){
+    const a=target[k], diff=k==='yaw' ? shortAngle(wanted[k]-a) : wanted[k]-a;
+    if (Math.abs(diff)>.00045 && !s.reduced) {
+      const speed=s.mode==='first' || s.dragging ? 29 : 9;
+      target[k]+=diff*(1-Math.exp(-dt*speed));
+      changing=true;
+    } else target[k]=wanted[k];
+  }
+  const {x,y,z,yaw,pitch,length,fov,shift,lift}=target;
+  const cam=camera(x,y,z,yaw,pitch,length,fov,w,h,shift,lift);
+  s.subject={x,z};s.changing=changing;
+  return cam;
+}
+
+function hit(origin,dir,box) {
+  let near=0,far=Infinity;
+  for(let i=0;i<3;i++){
+    if (Math.abs(dir[i])<.00001) {
+      if(origin[i]<box[i] || origin[i]>box[i+3]) return Infinity;
+    } else {
+      const a=(box[i]-origin[i])/dir[i],b=(box[i+3]-origin[i])/dir[i];
+      near=Math.max(near,Math.min(a,b));
+      far=Math.min(far,Math.max(a,b));
+    }
+  }
+  return near<far ? near : Infinity;
+}
+
+// 真实射线拾取，取离镜头最近的桌面、员工或门牌，不能透过近处工位点到远处。
+export function pick(cam,x,y,hidden) {
+  const dir=cam.ray(x,y);
+  let index=null, first=Infinity;
+  const test=(i,box)=>{
+    const d=hit(cam.eye,dir,box);
+    if (d<first) {index=i;first=d;}
+  };
+  for (const p of places) {
+    if (p.i<12) {
+      if(hidden?.has(p.i)) continue;
+      test(p.i,[p.x-1.68,0,p.z-1.38,p.x+1.68,1.04,p.z+.72]);
+      const monitor=p.x-.66*p.side,head=p.x+.407*p.side;
+      test(p.i,[monitor-.71,.87,p.z-.02,monitor+.71,1.9,p.z+.52]);
+      test(p.i,[head-.59,.88,p.z-1.34,head+.59,2.19,p.z-.34]);
+    } else if (p.i===12) {
+      test(12,[-2.42,0,-10.81,2.42,1.07,-9.22]);
+      test(12,[-1.45,1.08,-10.14,-.09,2.012,-9.71]);
+      test(12,[-4.9,0,-12.97,4.9,5.25,-12.19]);
+      test(12,[-1.97,3.47,walls.lobby-.25,1.97,4.31,walls.lobby+.25]);
+    } else test(p.i,[p.x-2.49,0,-12.95,p.x+2.49,4.32,-9.13]);
+  }
+  return index;
+}
+
+export function ground(cam,x,y) {
+  const p=cam.plane(x,y);
+  return p && free(p)?p:null;
+}

@@ -358,12 +358,46 @@
     if (location.hash === hash) applyRoute();
     else location.hash = hash;
   }
+  // 只有进入公司才载入 3D 模块。沿用主体唯一的总览轮询和成交窗口。
+  let office, officeGeneration = 0, officeMemory;
+  function updateOffice() {
+    office?.update(S.data, {offline:!!S.failStreak, syncing:S.summarySync,
+      at:S.summaryAt, clock:S.clockBase});
+  }
+  async function officeRoute(target) {
+    const root = $('#viewOffice'), ticket = ++officeGeneration;
+    if (office) {
+      officeMemory = office.dispose();
+      office = null;
+    }
+    const active = S.view === 'office';
+    document.body.classList.toggle('in-office', active);
+    root.hidden = !active;
+    if (!active) {
+      root.replaceChildren();
+      S.etag = '';
+      if (S.view === 'main' && S.data) render(S.data);
+      return;
+    }
+    root.innerHTML = '<div class="of-loading" role="status">正在布置交易大厅… <a href="#/">返回看板</a></div>';
+    try {
+      const {mount} = await import('/office.js');
+      if (ticket !== officeGeneration) return;
+      office = mount(root, {target, memory:officeMemory, readJson, refresh:()=>refresh(true)});
+      updateOffice();
+    } catch (error) {
+      if (ticket === officeGeneration) {
+        root.innerHTML = '<div class="of-loading" role="alert">公司场景载入失败，请刷新重试。<a href="#/">返回看板</a></div>';
+        console.error(error);
+      }
+    }
+  }
   function applyRoute() {
     const parts = (location.hash || '').replace(/^#\/?/, '').split('/').filter(Boolean);
     const was = S.view, prevAgent = S.agent, prevTab = S.tab;
     S.openGreedy = parts[0] === 'greedy';
     if (was === 'main' && window.scrollY !== undefined) S.mainScroll = window.scrollY;
-    S.view = parts[0] === 'weekly' && window.weeklyBook ? 'weekly' :
+    S.view = parts[0] === 'office' ? 'office' : parts[0] === 'weekly' && window.weeklyBook ? 'weekly' :
       (parts[0] === 'agent' && parts[1]) ? 'agent' : 'main';
     window.weeklyBook?.route(S.view === 'weekly', parts[1] || '', parts[2] || '');
     S.agent = S.view === 'agent' ? decodeURIComponent(parts[1]) : '';
@@ -377,8 +411,9 @@
       if (S.view !== 'main') pauseJourney();
       S.nextAt = 0; S.failStreak = 0;
     }
+    if (S.view === 'office' || was === 'office') officeRoute(parts[1]);
     if (S.openGreedy && S.data?.greedy) openGreedy();
-    if (prevAgent !== S.agent || prevTab !== S.tab || was === 'weekly') {
+    if (prevAgent !== S.agent || prevTab !== S.tab || was === 'weekly' || was === 'office' || S.view === 'office') {
       window.tradePoints?.close();
       window.candidateChart?.close();
       window.reviewBook?.close();
@@ -1339,6 +1374,7 @@
           ${window.reviewBook?.badge(d, true) || ''}</div>
         <div class="hero-nav" data-k="nav">
           <button data-go="main">← 主体总览</button>
+          <a class="btn" href="#/office/${encodeURIComponent(d.id)}">去工位</a>
           <a class="btn" href="#/weekly/latest/${encodeURIComponent(d.id)}">个体周复盘</a>
           ${pointLink({}, d.id, d.name, 'B/S 买卖点')}
           ${prev ? `<button data-go="${esc(prev.id)}" title="${esc(prev.name)}">‹ ${esc(prev.name)}</button>` : ''}
@@ -2268,7 +2304,7 @@
     if (manual && S.view === 'weekly') window.weeklyBook?.reload();
     if (document.visibilityState === 'hidden' || S.pollRequest) return;
     const request = S.pollRequest = new AbortController();
-    const inAgent = S.view !== 'main';
+    const inAgent = S.view === 'agent' || S.view === 'weekly';
     let syncing = false;
     const startup = !inAgent && !S.data && !S.status
       ? setTimeout(() => startupNav(request), 200) : null;
@@ -2298,6 +2334,7 @@
         if (!inAgent && !result.warming) {
           S.summaryAt = syncing ? result.at || S.summaryAt : Date.now();
         }
+        if (S.view === 'office') return;
         if (S.data || S.status) topbar(navData());
         else runtimeNotice(null);
         if (!inAgent) {
@@ -2336,7 +2373,9 @@
             before.some((a, i) => a.id !== o.agents[i].id || a.name !== o.agents[i].name))) hero(S.detail);
         if (brief) S.statusEtag = result.etag;
       } else {
-        S.data = o; S.summaryAt = syncing ? result.at : Date.now(); render(o); S.etag = result.etag;
+        S.data = o; S.summaryAt = syncing ? result.at : Date.now();
+        if (S.view !== 'office') render(o);
+        S.etag = result.etag;
         S.status = null; S.statusEtag = '';
         if (window.tradePoints) o.agents.forEach(a => window.tradePoints.check(a));
       }
@@ -2355,6 +2394,7 @@
         cancelRequest('startupRequest');
         S.pollRequest = null;
         S.nextAt = Date.now() + (syncing ? SYNC_MS : retryDelay(pollMs(), S.failStreak));
+        if (S.view === 'office') updateOffice();
       }
     }
   }
@@ -2446,6 +2486,7 @@
     }
   });
   document.addEventListener('keydown', e => {
+    if (S.view === 'office') return;
     if (window.tradePoints?.active() || window.candidateChart?.active() || window.reviewBook?.active()) return;
     if (e.target.matches('input,textarea,select') || e.target.closest?.('[data-fund]')) return;
     const A = navData().agents;

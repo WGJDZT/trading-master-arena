@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#070b14">
 <title>股市基咪斗 · ARENA CONTROL</title>
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/office.css">
 <link rel="stylesheet" href="/trade-points.css">
 <link rel="stylesheet" href="/replays.css">
 <link rel="stylesheet" href="/insights.css">
@@ -55,6 +56,7 @@
 <!-- 巡视导航：切换视图只改变浏览器路由，不触碰任何个体线程 -->
 <nav class="patrol" aria-label="巡视导航">
   <button class="nav-main" id="navMain"><i>◉</i>主体总览<small>0</small></button>
+  <a class="nav-main" id="navOffice" href="#/office"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 2 2 7.2V17l10 5 10-5V7.2L12 2ZM2 7.2l10 5 10-5M12 12.2V22"/><path d="m7 4.6 10 5"/></svg>3D 公司</a>
   <a class="nav-main" id="navWeekly" href="#/weekly"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2" y="3.5" width="16" height="15" rx="3"/><path d="M6 1v5M14 1v5M2 8h16M6 15v-3m4 3v-5m4 5v-4"/></svg>周复盘</a>
   <button class="nav-main" id="navGreedy" type="button" aria-controls="greedyDetails" hidden>贪心算法</button>
   <span class="nav-div"></span>
@@ -242,6 +244,7 @@
   <footer class="foot">模拟盘 · 仅供策略验证，不构成投资建议 · 个股 ±10% 主板 T+1 · ETF T+0 高频个体为独立制度实验</footer>
 </main>
 
+<section id="viewOffice" hidden aria-label="3D 交易公司"></section>
 <div class="toast" id="toast"></div>
 <dialog id="watchDialog" aria-labelledby="watchTitle">
   <div class="watch-top"><h2 id="watchTitle">桌面盯盘设置</h2><button type="button" id="watchClose">关闭</button></div>
