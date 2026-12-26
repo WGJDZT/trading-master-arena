@@ -25,7 +25,7 @@
     summaryAt: 0, summarySync: false, detailSync: false, preview: false,
     summaryWarming: false, detailWarming: false, summaryPreview: null,
   };
-  const navData = () => (S.view === 'agent' && S.status) || S.data || S.status || {agents: []};
+  const navData = () => (S.view !== 'main' && S.status) || S.data || S.status || {agents: []};
   // 仅当前窗口内复用同一个体、同一页的快照。切页仍向服务校验，绝不跨账本套用。
   const details = new Map(), DETAIL_TTL = 30000, SWITCH_MS = 16, SYNC_MS = 1500;
   const serviceKey = o => JSON.stringify([o?.system?.started, o?.system?.version]);
@@ -325,7 +325,7 @@
   // 放大字号或切换个体时，只调整横向导航，不改变页面纵向位置。
   function revealCurrentAgent() {
     const strip = $('#navAgents').parentElement;
-    const item = S.agent ? $('#navAgents .nav-chip.on') : $('#navMain');
+    const item = S.agent ? $('#navAgents .nav-chip.on') : S.view === 'weekly' ? $('#navWeekly') : $('#navMain');
     if (!strip || !item) return;
     if (item.offsetLeft < strip.scrollLeft ||
         item.offsetLeft + item.offsetWidth > strip.scrollLeft + strip.clientWidth) {
@@ -345,8 +345,9 @@
         style="--ac:${a.color}" data-k="${esc(a.id)}" data-id="${esc(a.id)}" title="${esc(a.strategy)} · ${esc(a.status)}">
         <i></i>${esc(a.name)}<span class="st ${err ? 'err' : idle ? 'idle' : ''}"></span></button>`;
     }).join(''));
-    if (S.navFocus !== S.agent && (!S.agent || A.some(a => a.id === S.agent))) {
-      S.navFocus = S.agent;
+    const focus = S.agent || S.view;
+    if (S.navFocus !== focus && (!S.agent || A.some(a => a.id === S.agent))) {
+      S.navFocus = focus;
       revealCurrentAgent();
     }
     $('#viewMain').hidden = S.view !== 'main';
@@ -362,7 +363,9 @@
     const was = S.view, prevAgent = S.agent, prevTab = S.tab;
     S.openGreedy = parts[0] === 'greedy';
     if (was === 'main' && window.scrollY !== undefined) S.mainScroll = window.scrollY;
-    S.view = (parts[0] === 'agent' && parts[1]) ? 'agent' : 'main';
+    S.view = parts[0] === 'weekly' && window.weeklyBook ? 'weekly' :
+      (parts[0] === 'agent' && parts[1]) ? 'agent' : 'main';
+    window.weeklyBook?.route(S.view === 'weekly', parts[1] || '', parts[2] || '');
     S.agent = S.view === 'agent' ? decodeURIComponent(parts[1]) : '';
     const tabs = ['overview', 'rules', 'selection', 'records', 'quality'];
     S.tab = tabs.includes(parts[2]) ? parts[2] : 'overview';
@@ -375,7 +378,7 @@
       S.nextAt = 0; S.failStreak = 0;
     }
     if (S.openGreedy && S.data?.greedy) openGreedy();
-    if (prevAgent !== S.agent || prevTab !== S.tab) {
+    if (prevAgent !== S.agent || prevTab !== S.tab || was === 'weekly') {
       window.tradePoints?.close();
       window.candidateChart?.close();
       window.reviewBook?.close();
@@ -396,7 +399,7 @@
     // 切到新个体从顶部看，回到主体恢复上次巡查到的位置
     const y = S.view === 'main' ? (S.mainScroll || 0)
       : (was === 'agent' && prevAgent === S.agent ? undefined : 0);
-    if (y !== undefined && window.scrollTo) {
+    if (y !== undefined && window.scrollTo && parts[0] !== 'greedy') {
       const jump = () => { try { window.scrollTo({top: y, behavior: 'instant'}); }
                            catch (e) { window.scrollTo(0, y); } };
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(jump); else jump();
@@ -415,18 +418,34 @@
   }
 
   // ---------- KPI ----------
+  function lastClose(agents, sys) {
+    if (sys?.is_trading_day !== false || !agents.length) return null;
+    const day = agents[0].day_settled;
+    if (!day) return null;
+    let pnl = 0;
+    for (const a of agents) {
+      const note = a.reviews?.find(r => r.day === day);
+      if (day !== a.day_settled || !Number.isFinite(note?.day_pnl)) return null;
+      pnl += note.day_pnl;
+    }
+    return {day,pnl};
+  }
+
   function kpis(o) {
     const A = o.agents || [], mkt = o.market || {}, sys = o.system || {};
     const eq = A.reduce((s, a) => s + a.equity, 0);
-    const day = A.reduce((s, a) => s + a.day_pnl, 0);
+    const close = lastClose(A,sys);
+    const day = close?.pnl ?? A.reduce((s, a) => s + a.day_pnl, 0);
     const trades = A.reduce((s, a) => s + a.performance.trades, 0);
     const wins = A.reduce((s, a) => s + a.performance.wins, 0);
     const wr = trades ? wins / trades * 100 : 0;
     const holding = A.filter(a => a.positions > 0).length;
     const items = [
-      ['总权益', '¥ ' + yuan(eq), `${A.length} 个个体 · 初始 ¥ ${yuan(INIT * A.length)}`, 'var(--cyan)'],
-      ['当日盈亏', (day > 0 ? '+' : '') + '¥ ' + yuan(day), `实时盯市 · 相对基准 ${day / Math.max(1, INIT * A.length) * 10000 | 0} bp`, day > 0 ? 'var(--up)' : 'var(--down)'],
-      ['综合胜率', trades ? wr.toFixed(1) + '<small>%</small>' : '—', `${wins} 胜 / ${trades} 笔完整交易`, 'var(--violet)'],
+      ['总权益', '¥ ' + yuan(eq), `${A.length} 位选手 · 初始 ¥ ${yuan(initial() * A.length)}`, 'var(--cyan)'],
+      [close ? '最近收盘盈亏' : '当日盈亏', (day > 0 ? '+' : '') + '¥ ' + yuan(day),
+        close ? `${close.day} · 查看周复盘 →` : sys.is_trading_day === false ? '休市 · 等待完整日结' :
+        `实时盯市 · 相对基准 ${day / Math.max(1, initial() * A.length) * 10000 | 0} bp`, day > 0 ? 'var(--up)' : 'var(--down)'],
+      ['累计平仓胜率', trades ? wr.toFixed(1) + '<small>%</small>' : '—', `${wins} 胜 / ${trades} 轮完整交易`, 'var(--violet)'],
       ['持仓个体', holding + '<small> / ' + A.length + '</small>', `${sys.t0_agents || 0} 个 ETF T+0 · 其余 T+1`, 'var(--gold)'],
       ['涨停 / 跌停', (mkt.limit_up || 0) + '<small> / ' + (mkt.limit_down || 0) + '</small>',
         `涨 ${mkt.advance || 0} · 跌 ${mkt.decline || 0} · 平 ${mkt.flat || 0}`, 'var(--up)'],
@@ -436,8 +455,8 @@
     patch($('#kpis'), items.map(([l, v, e, c], i) => `
       <div class="kpi" data-k="${esc(l)}" style="animation-delay:${i * 45}ms"><div class="glow" style="background:${c}"></div>
         <div class="lab"><i style="background:${c}"></i>${esc(l)}</div>
-        <div class="val ${l === '当日盈亏' ? cls(day) : ''}">${v}</div>
-        <div class="ext" title="${esc(e)}">${esc(e)}</div></div>`).join(''));
+        <div class="val ${i === 1 ? cls(day) : ''}">${v}</div>
+        <div class="ext" title="${esc(e)}">${i === 1 && close ? `<a class="wk-link" href="#/weekly/${encodeURIComponent(close.day)}">${esc(e)}</a>` : esc(e)}</div></div>`).join(''));
   }
 
   // ---------- 贪心算法 · 独立模拟账户 ----------
@@ -1320,6 +1339,7 @@
           ${window.reviewBook?.badge(d, true) || ''}</div>
         <div class="hero-nav" data-k="nav">
           <button data-go="main">← 主体总览</button>
+          <a class="btn" href="#/weekly/latest/${encodeURIComponent(d.id)}">个体周复盘</a>
           ${pointLink({}, d.id, d.name, 'B/S 买卖点')}
           ${prev ? `<button data-go="${esc(prev.id)}" title="${esc(prev.name)}">‹ ${esc(prev.name)}</button>` : ''}
           ${next ? `<button data-go="${esc(next.id)}" title="${esc(next.name)}">${esc(next.name)} ›</button>` : ''}
@@ -1334,9 +1354,11 @@
 
   function heroKpis(d) {
     const p = d.performance || {}, c = d.candidates || {};
+    const close = lastClose([d], navData().system);
     return [
       ['当前权益', '¥ ' + yuan(d.equity), `初始 ¥ ${yuan(INIT)} · 累计 ${(d.equity - INIT >= 0 ? '+' : '') + yuan(d.equity - INIT)} 元`, cls(d.equity - INIT)],
-      ['当日盈亏（实时）', signed(d.day_pnl) + ' 元', `日基准 ¥ ${yuan(d.base || 0)} · 盯市估值`, cls(d.day_pnl)],
+      close ? ['最近收盘盈亏', signed(close.pnl) + ' 元', close.day + ' · 已结算', cls(close.pnl)] :
+        ['当日盈亏（实时）', signed(d.day_pnl) + ' 元', `日基准 ¥ ${yuan(d.base || 0)} · 盯市估值`, cls(d.day_pnl)],
       ['综合胜率', p.trades ? (p.win_rate || 0).toFixed(1) + '%' : '—', `${p.wins || 0} 胜 / ${p.losses || 0} 负 · 已平仓 ${p.trades || 0} 笔`, ''],
       ['最大回撤', (p.max_dd_bp || 0) + ' bp', `已运行 ${p.days || 0} 个结算日`, ''],
       [`持仓总市值 · ${shareOf(holdingValue(d), d.equity, 1)}`, '¥ ' + yuan(holdingValue(d)),
@@ -2243,9 +2265,10 @@
   }
 
   async function refresh(manual) {
+    if (manual && S.view === 'weekly') window.weeklyBook?.reload();
     if (document.visibilityState === 'hidden' || S.pollRequest) return;
     const request = S.pollRequest = new AbortController();
-    const inAgent = S.view === 'agent';
+    const inAgent = S.view !== 'main';
     let syncing = false;
     const startup = !inAgent && !S.data && !S.status
       ? setTimeout(() => startupNav(request), 200) : null;

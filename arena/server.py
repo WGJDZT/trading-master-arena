@@ -67,6 +67,8 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/insights.css": ("insights.css", "text/css; charset=utf-8"),
          "/reviews.js": ("reviews.js", "application/javascript; charset=utf-8"),
          "/reviews.css": ("reviews.css", "text/css; charset=utf-8"),
+         "/weekly.js": ("weekly.js", "application/javascript; charset=utf-8"),
+         "/weekly.css": ("weekly.css", "text/css; charset=utf-8"),
          "/candidate.js": ("candidate.js", "application/javascript; charset=utf-8"),
          "/candidate.css": ("candidate.css", "text/css; charset=utf-8"),
          "/replays.css": ("replays.css", "text/css; charset=utf-8"),
@@ -312,12 +314,14 @@ class Handler(BaseHTTPRequestHandler):
                                                separators=(",", ":")).encode("utf-8"),
                                     "application/json; charset=utf-8")
             if path in ("/api/review-index", "/api/review-detail", "/api/candidate-bars",
-                        "/api/strategy-goals"):
+                        "/api/strategy-goals", "/api/weekly"):
                 # 大表、历史日线只在用户打开报告或图表时读取，独立于总览及策略线程。
                 agent_id = (q.get("agent") or [""])[0]
                 try:
                     if path == "/api/review-index":
                         obj = self.server.review_pages.index()
+                    elif path == "/api/weekly":
+                        obj = self.server.review_pages.weekly((q.get("week") or [""])[0])
                     elif path == "/api/strategy-goals":
                         obj = self.server.review_pages.goals()
                     elif not agent_id:

@@ -10,12 +10,14 @@
 <link rel="stylesheet" href="/replays.css">
 <link rel="stylesheet" href="/insights.css">
 <link rel="stylesheet" href="/reviews.css">
+<link rel="stylesheet" href="/weekly.css">
 <link rel="stylesheet" href="/candidate.css">
 <link rel="stylesheet" href="/watch.css">
 <script src="/watch.js" defer></script>
 <script src="/insights.js" defer></script>
 <script src="/trade-points.js" defer></script>
 <script src="/reviews.js" defer></script>
+<script src="/weekly.js" defer></script>
 <script src="/candidate.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/replays.js" defer></script>
@@ -53,6 +55,7 @@
 <!-- 巡视导航：切换视图只改变浏览器路由，不触碰任何个体线程 -->
 <nav class="patrol" aria-label="巡视导航">
   <button class="nav-main" id="navMain"><i>◉</i>主体总览<small>0</small></button>
+  <a class="nav-main" id="navWeekly" href="#/weekly"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2" y="3.5" width="16" height="15" rx="3"/><path d="M6 1v5M14 1v5M2 8h16M6 15v-3m4 3v-5m4 5v-4"/></svg>周复盘</a>
   <button class="nav-main" id="navGreedy" type="button" aria-controls="greedyDetails" hidden>贪心算法</button>
   <span class="nav-div"></span>
   <div class="nav-agents" id="navAgents"></div>
@@ -61,6 +64,7 @@
 
 <main class="dash">
   <div id="opsAlert" class="ops-alert" role="status" aria-live="polite" hidden></div>
+  <div class="view" id="viewWeekly" hidden aria-label="周复盘"></div>
 
   <!-- ============ 主体视图 ============ -->
   <div class="view" id="viewMain">

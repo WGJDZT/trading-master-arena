@@ -343,7 +343,7 @@
   function list() {
     const rows = index.map(a => {
       const entry = a.days.find(d => d[0] === day);
-      return {...a, available:!!entry, value:entry?.[1]};
+      return {...a, name:a.names?.[day] || a.name, available:!!entry, value:entry?.[1]};
     }).sort((a,b) => (b.value ?? -Infinity) - (a.value ?? -Infinity));
     const settled = rows.filter(a => known(a.value));
     const sum = settled.reduce((s,a) => s+a.value,0);

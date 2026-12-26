@@ -110,6 +110,20 @@ class TestReviewHTTP(unittest.TestCase):
     def detail(self, day=MON, **kwargs):
         return self.get(DETAIL, agent="gap", day=day, **kwargs)
 
+    def test_weekly_same_week_cache_and_historical_display_name(self):
+        with self.db:
+            self.db.execute("UPDATE reviews SET report=? WHERE day=?",
+                            (f"# 前任选手 · {FRI} 复盘\n- 示例", FRI))
+        self.get("weekly", 400, week="invalid")
+        with patch.object(review_pages.weekly, "read", wraps=review_pages.weekly.read) as load:
+            data = self.get("weekly", week=FRI)
+            self.assertEqual(data['agents'][0]['name'], "前任选手")
+            self.get("weekly", week=data['current'], status=304, tag=self.tag)
+            self.assertEqual(load.call_count, 1)
+        self.assertEqual(self.get(INDEX)['agents'][0]['names'][FRI], "前任选手")
+        self.assertEqual(self.detail(FRI)['name'], "前任选手")
+        self.assertEqual(self.detail(MON)['name'], self.agent.spec.name)
+
     def test_directory_net_profit_cache_invalidation_and_recovery(self):
         with patch.object(review_pages, "_index", wraps=review_pages._index) as load:
             directory = self.get(INDEX)

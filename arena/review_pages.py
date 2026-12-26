@@ -8,12 +8,12 @@ from collections import OrderedDict
 from concurrent.futures import Future
 from threading import Lock
 
-from . import review_detail, strategy_report
+from . import review_detail, strategy_report, weekly
 from .config import INITIAL_CENTS
 
 
 def _index(agents):
-    # 一次只读一份账本。只取日期和权益，不展开笔记、心跳、曲线或流水。
+    # 一次只读一份账本。只取日期、权益和标题，不展开整篇笔记。
     result = []
     for a in agents:
         item = dict(id=a.spec.id, name=a.spec.name, days=[], unavailable=False)
@@ -26,10 +26,14 @@ def _index(agents):
                       SELECT dates.day, d.equity - LAG(d.equity, 1, ?) OVER (ORDER BY dates.day) pnl
                       FROM dates LEFT JOIN days d ON d.day=dates.day
                     )
-                    SELECT r.day, c.pnl FROM reviews r JOIN changes c ON c.day=r.day
+                    SELECT r.day, c.pnl, substr(r.report,1,120) FROM reviews r JOIN changes c ON c.day=r.day
                     WHERE r.agent_id=? ORDER BY r.day DESC
                 """, (a.spec.id, INITIAL_CENTS, a.spec.id))
-                item["days"] = [tuple(r) for r in rows]
+                for day, pnl, header in rows:
+                    item["days"].append((day, pnl))
+                    name = weekly.historical_name(header, day, a.spec.name)
+                    if name != a.spec.name:
+                        item.setdefault("names", {})[day] = name
         except (OSError, sqlite3.Error):
             logging.exception("review dates unavailable for %s", a.spec.id)
             item["unavailable"] = True
@@ -52,13 +56,18 @@ class ReviewPages:
                     for a in agents)
         return self._get(('dates', key), 15, lambda: _index(agents))
 
+    def weekly(self, week=""):
+        week = weekly.monday(week)
+        return self._get(('weekly', week), 30, lambda: weekly.read(self.master, week))
+
     def detail(self, agent_id, day):
         agent = next((a for a in self.master.agents if a.spec.id == agent_id), None)
         if not agent:
             raise KeyError(agent_id)
         page = self._get(('day', id(agent), agent_id, day), 300,
                          lambda: review_detail.read(self.master, agent_id, day))
-        return dict(page, goal=self._goal(agent, day) if page.get('verified') else None)
+        name = weekly.historical_name(page.get("report"), day, agent.spec.name)
+        return dict(page, name=name, goal=self._goal(agent, day) if page.get('verified') else None)
 
     def _goal(self, agent, day):
         try:
