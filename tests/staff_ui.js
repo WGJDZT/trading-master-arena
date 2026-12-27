@@ -110,7 +110,13 @@ const fs=require('node:fs'),path=require('node:path');
   function checkModel(mesh) {
     const used=new Set(),coarse=distantIndices(mesh);
     const wrists=[[Infinity,-Infinity],[Infinity,-Infinity]];
-    let tile,shirt=false;
+    let tile,shirt=false,hair=false,loose=false;
+    const atlas=(u,v)=>{
+      assert.ok(u>=0 && u<1 && v>=0 && v<1);
+      const cell=Math.floor(v*4)*4+Math.floor(u*4);
+      tile??=cell;
+      assert.equal(cell,tile,'所有材质均属于当前角色');
+    };
     for(let i=11;i<mesh.coords.length;i+=12) {
       const code=mesh.coords[i],material=code&15;
       const joint=(code>>4)-1;
@@ -121,15 +127,21 @@ const fs=require('node:fs'),path=require('node:path');
         span[1]=Math.max(span[1],y);
       }
       if(material===MAT.print || material===MAT.portrait) {
-        const u=mesh.coords[i-2],v=mesh.coords[i-1];
-        assert.ok(u>=0 && u<=1 && v>=0 && v<=1);
-        const cell=Math.floor(v*4)*4+Math.floor(u*4);
-        tile??=cell;
-        assert.equal(cell,tile);
+        atlas(mesh.coords[i-2],mesh.coords[i-1]);
         if(material===MAT.print)shirt=true;
       }
+      // 头皮、发束和衣服后片使用了第二组取样坐标。
+      if([MAT.portrait,MAT.hair,MAT.print].includes(material) && mesh.coords[i-5]<0){
+        atlas(-mesh.coords[i-5],mesh.coords[i-4]);
+      }
+      if(material===MAT.hair && mesh.coords[i-5]<0){
+        assert.equal(joint,1);
+        hair=true;
+        if(mesh.coords[i-1]<0)loose=true;
+      }
     }
-    assert.ok(shirt && tile!=null);
+    assert.ok(shirt && hair && tile!=null);
+    assert.equal(loose,[1,5,7,9].includes(tile));
     for(const [min,max] of wrists)assert.ok(min<-.037 && max>.087,'掌面延伸到袖口内');
     portraits.add(tile);
     assert.equal(used.size,JOINTS);
@@ -204,13 +216,19 @@ const fs=require('node:fs'),path=require('node:path');
         }
       }
     }
+    // 快速转头时末梢滞后，离开镜头及减少动效时不能保留上一次摆幅。
+    animate(1,.016,{x:0,z:99},false,true,false,who,false);
+    assert.ok(Math.abs(group.sway[0])>0 && Math.abs(group.sway[0])<=.043001);
+    assert.ok(Math.abs(group.sway[1])<=.030001);
     animate(1,.016,d.goal,true,true,true,who,false);
+    assert.deepEqual([...group.sway],[0,0]);
     assert.equal(group.shown,false);
     animate(1,.016,d.goal,true,false,false,who,true);
     const still=group.bones.slice();
     animate(12,.016,d.goal,true,false,false,who,true);
     assert.deepEqual(group.bones,still);
     assert.equal(group.expression[1],0);
+    assert.deepEqual([...group.sway],[0,0]);
   }
   let chief;
   const walk=chairman({build(draw,options){

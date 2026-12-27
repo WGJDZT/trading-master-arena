@@ -1,5 +1,5 @@
 /* 曲面顶点按从上到下、从正面向右排列，闭合处共享切线与法线。 */
-import {MAT,rgb} from './office-model.js';
+import {MAT,rgb,cross,unit} from './office-model.js';
 
 export function surface(g,rows,color,mat,closed=true) {
   const h=rows.length,w=rows[0].length,base=g.count,tone=rgb(color);
@@ -58,4 +58,34 @@ export function loft(g,sections,color,n=14,mat=MAT.fabric) {
     return [dx+rx*Math.sin(a),y,dz+rz*Math.cos(a)];
   }));
   surface(g,rings,color,mat);
+}
+
+// 发束中心线是三次贝塞尔曲线，沿切线旋转椭圆截面，逐渐收尖。
+// 输入为角色头部的局部毫米坐标。带负号的纵向纹理坐标标记会随转头摆动的长发。
+export function lock(g,paint,points,width,thickness,normal,swing=0) {
+  const [a,b,c,d]=points;
+  const rows=[],long=width>21||swing>.4;
+  const steps=long?10:8;
+  for(let j=0;j<=steps;j++) {
+    const t=j/steps,v=1-t;
+    const p=[],axis=[];
+    for(let k=0;k<3;k++) {
+      p[k]=v*v*v*a[k]+3*v*t*(v*b[k]+t*c[k])+t*t*t*d[k];
+      axis[k]=v*v*(b[k]-a[k])+2*t*v*(c[k]-b[k])+t*t*(d[k]-c[k]);
+    }
+    const tangent=unit(axis);
+    const across=unit(cross(normal,tangent)),out=cross(tangent,across);
+    const radius=(.37+.98*Math.sin(Math.PI*Math.pow(t,.74)))*Math.pow(v,.71)+.004;
+    const row=[];
+    for(let q=0;q<8;q++){
+      const u=q*Math.PI/4,side=Math.sin(u),crest=Math.cos(u);
+      const x=width*side*radius,z=thickness*crest*radius;
+      const at=k=>(p[k]+x*across[k]+z*out[k])*.001;
+      const light=.79+.16*Math.sin(t*3.1)+.116*crest-.08*side*side;
+      row.push([at(0),at(1),at(2),side*.5+.5,swing?-t*swing:t,null,
+        paint(side,t,light)]);
+    }
+    rows.push(row);
+  }
+  surface(g,rows,'#ffffff',MAT.hair);
 }

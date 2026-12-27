@@ -11,7 +11,7 @@ function figure(engine,i) {
   return engine.build(g=>{
     g.joint(1,b=>head(b,i));
     wardrobe(g,i);
-  },{bones,expression,shadow:false});
+  },{bones,expression,sway:new Float32Array(2),shadow:false});
 }
 
 export function staff(engine,i) {

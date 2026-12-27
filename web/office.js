@@ -238,8 +238,10 @@ export function mount(root,{target,memory,readJson,refresh}) {
     panelRect=panel.getBoundingClientRect();
     speech.layout(width,height,panelRect);
     if (s.flat) flatRect=flatCanvas.getBoundingClientRect();
-    const pixels=s.quality==='high'?4100000:s.quality==='low'?850000:2073600;
-    const dpr=(window.devicePixelRatio||1)*(s.quality==='high'?1.25:1);
+    // 特写只有近处的人物和桌面需要高清细节。走动、全景及节能模式使用原来的像素预算。
+    const close=!s.flat && !s.deskWide && !s.wide && s.focus!=null && s.focus<12;
+    const pixels=s.quality==='high'?4100000:s.quality==='low'?850000:close?3150000:2073600;
+    const dpr=(window.devicePixelRatio||1)*(s.quality==='high'?(close?1.65:1.25):close && s.quality==='auto'?1.42:1);
     const scale=Math.min(dpr,Math.sqrt(pixels/(width*height)))*perf;
     const w=Math.max(2,Math.round(width*scale)),h=Math.max(2,Math.round(height*scale));
     if (canvas.width!==w || canvas.height!==h) {canvas.width=w;canvas.height=h;}

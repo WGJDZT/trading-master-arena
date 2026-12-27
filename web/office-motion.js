@@ -36,7 +36,7 @@ function rig(group,i) {
     sleeve(9+j,x,y,z,a-x,b-y,c-z);
     sleeve(11+j,a,b,c,hx-a,hy-b,hz-c);
     const raised=ease((1.53-target[3])*.96);
-    const twist=walking?-1.18:.17+raised*(1.37+target[6]*.67+.56*ease((target[5]-.5)*2));
+    const twist=walking?-1.18:.17+raised*(1.44+target[6]*.77+.304*ease((target[5]-.5)*2));
     child(13+j,part[0],hx,hy,hz,-side*twist,target[3],side*target[4]);
     for(let h=0;h<2;h++){
       const slot=15+2*h+j,curl=target[5+h];
@@ -44,7 +44,7 @@ function rig(group,i) {
       child(slot+4,part[slot],0,.044,0,0,1.81*curl,0);
     }
     const grip=target[6];
-    child(23+j,part[13+j],-side*.03,.038,.008,side*.3,.36+.43*grip,side*(.47-.71*grip));
+    child(23+j,part[13+j],-side*.031,.035,.01,side*(.14+.215*grip),.33+.40*grip,side*(.47-.88*grip));
   }
   function leg(j,side,base,yaw,pitch,knee,foot) {
     child(2+j,base,side*.098,0,0,yaw,pitch,0);
@@ -59,17 +59,17 @@ function signature(name,t) {
   const w=sin(t*5.7),beat=cos(t*4.5);
   switch(name) {
     case 'watch':return [.071,.422+.011*beat,.304,1.38,1.07,.52,.57];
-    case 'chin':return [.086,.53,.174,.06,-.22,.48,.78];
-    case 'pump':return [.246,.522+.056*beat,.204,.22,.11,.96,.97];
+    case 'chin':return [.088,.518,.174,.06,-.22,.48,.78];
+    case 'pump':return [.235,.519+.055*beat,.218,.263,.16,.97,.975];
     case 'beat':return [.183,.444+.033*w,.372,.99+.22*beat,.18,.06,.59];
-    case 'glasses':return [.134,.625,.161,.30,-.01,.07,.81];
-    case 'one':return [.202,.528+.012*beat,.285,.04,.04,0,.88];
+    case 'glasses':return [.136,.615,.161,.30,-.01,.07,.81];
+    case 'one':return [.194,.525+.012*beat,.273,.113,.085,.028,.92];
     case 'calm':return [.144,.4+.016*beat,.346,1.32,.09,.19,.21];
     case 'count':return [.174,.51,.328,.31,.17*w,.08,.74];
     case 'launch':return [.163,.412+.021*w,.478,1.21,-.18,.04,.72];
-    case 'temple':return [.163,.641,.093,.25,.08,.12,.45];
+    case 'temple':return [.169,.617,.132,.36,.08,.13,.45];
     case 'salute':return [.203,.621,.227,.13,.42,.26,.29];
-    case 'headset':return [.182,.591,.061,.12,.15,.25,.46];
+    case 'headset':return [.183,.586,.114,.29,.14,.24,.46];
     default:return [.24,.57,.248,.23,.24*w,.17,.19];
   }
 }
@@ -107,18 +107,19 @@ export function puppeteer(group,i) {
   const d=desks[i],k=d.side,x=d.x+.407*k,z=d.z-.846;
   const {part,arm,leg,child,height}=rig(group,i);
   const expression=group.expression;
-  let turn=0,hidden=true;
+  let turn=0,hidden=true,follow=0,tiltLag=0;
   return function animate(t,dt,player,active,working,cut,actor,reduced) {
     group.featured=active;
     group.shown=!cut;
-    if (cut) {hidden=true;return;}
+    if (cut) {if(!hidden)group.sway?.fill(0);hidden=true;return;}
     const role=actor?.role||persona('');
     const mood=actor?.mood||0,act=actor?.action;
     const near=distance(player,d.goal)<1.94;
     const talk=actor?.talk??-1, speaking=talk>=0 && !reduced;
     const welcome=active || near || speaking;
     const a=active?.185*k:near?clamp(Math.atan2(player.x-x,player.z-z),-.87,.87):-.59*k;
-    turn=hidden || reduced?a:mix(turn,a,1-Math.exp(-8*dt));hidden=false;
+    const reset=hidden||reduced;
+    turn=reset?a:mix(turn,a,1-Math.exp(-8*dt));hidden=false;
     const clock=(reduced?0:t)*role.tempo+3.91*i;
     const breath=reduced?0:sin(clock*1.89);
     const energy=role.energy;
@@ -144,7 +145,14 @@ export function puppeteer(group,i) {
     const pitch=tilt+nod+glance+down*.145-joy*.102+buy*.081*(1+pulse)-moodNow*.018;
     const yaw=turn+.026*breath+.116*sell*pulse+.078*loss*sin(clock*4.3);
     const roll=.014*breath+(.048*greet-.082*down+.046*joy*pulse)*k;
-    child(1,part[0],0,height+.246,.038,yaw-torsoYaw,pitch-incline,roll);
+    child(1,part[0],0,height+.233,.033,yaw-torsoYaw,pitch-incline,roll);
+    // 长发末梢略晚于头部转向。离开视野后、开启减少动效时消除残余摆幅。
+    if(group.sway){
+      follow=reset?yaw:mix(follow,yaw,1-Math.exp(-5.6*dt));
+      tiltLag=reset?pitch:mix(tiltLag,pitch,1-Math.exp(-5.2*dt));
+      group.sway[0]=clamp((yaw-follow)*.164,-.043,.043);
+      group.sway[1]=clamp((pitch-tiltLag)*.256,-.03,.03);
+    }
 
     const tick=clock%(3.23+i*.086);
     const blink=reduced?0:ease(1-Math.abs(tick-.13)/.117);
@@ -183,7 +191,7 @@ export function walkCycle(group) {
     const hip=1.018-.081*walk*walk;
     pose(x,hip,z,angle-.089*walk,0,0,part[8]);
     pose(x,hip+.003*breath,z,angle+.107*walk,.039*moving,.018*walk,part[0]);
-    child(1,part[0],0,height+.246,.036,.032*breath-.093*walk,.014,.01*walk);
+    child(1,part[0],0,height+.238,.031,.032*breath-.093*walk,.014,.01*walk);
     group.expression[0]=ease(1-Math.abs(t%4.05-.12)/.11);
     for(let j=0;j<2;j++){
       const s=j*2-1,step=s*walk;
