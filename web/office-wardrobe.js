@@ -40,13 +40,13 @@ function jacket(g,i) {
     [-.022,waist+.013,.134,0,93,305],[-.024,.01,.01,0,12,307]
   ];
   // 颈部下缘藏在领口内，越靠近下颌，环境光越弱。
-  const neck=[[.757,.88,.87,.48],[.696,.95,.95,.49],[.669,.93,.94,.57],
-    [.647,.95,.97,.69],[.633,.99,1.01,.80],[.625,1.02,1.045,.84],[.605,1.04,1.05,.78],[.565,1.03,1.04,.61]];
+  const neck=[[.757,.88,.87,.48],[.696,.94,.95,.46],[.669,.92,.94,.515],
+    [.647,.945,.96,.59],[.633,.98,1.01,.68],[.625,1.01,1.045,.76],[.605,1.04,1.05,.78],[.565,1.03,1.04,.61]];
   const skin=neck.map(([y,rx,rz,shade],j)=>Array.from({length:28},(_,k)=>{
     const a=k*Math.PI/14,x=Math.sin(a),z=Math.cos(a);
     const tendon=.092*Math.exp(-(((Math.abs(x)-(.38+(y-.62)*4))/.16)**2));
     const ao=shade*(1-.071*x*x-tendon-.09*Math.exp(-(((y-.654)/.017)**2))*Math.max(0,z));
-    return [x*rx*r,y,z*rz*r+.005,...skinUV(i,x,j/6),null,[ao*1.04,ao,ao*.986]];
+    return [x*rx*r,y,z*rz*r+.005,...skinUV(i,x,j/(neck.length-1)),null,[ao*1.068,ao*.974,ao*.95]];
   }));
   surface(g,skin,skins[i],MAT.portrait);
   const rows=cut.map(([y,rx,rz,dz,sw,v,shade])=>Array.from({length:56},(_,j)=>{

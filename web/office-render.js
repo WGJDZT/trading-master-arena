@@ -82,6 +82,7 @@ void main(){
     int joint=(code>>4)-1;
     transform=joints[joint];
     point.y+=dot(flex,expression);
+    if(joint==1)point.z+=flex.y*expression.y*.32;
     if((code&15)==15 && tex.y<0.)point.xz+=sway*tex.y*tex.y;
     if((joint==13 || joint==14) && point.y<.034){
       vec3 fore=transpose(mat3(transform))*joints[joint-2][1].xyz;
@@ -98,6 +99,8 @@ void main(){
   if(code>=16 && mat==12)mat=17;
   if(code>=16 && mat==0 && paint.r>.59)mat=16;
   if(code>=16 && mat==0 && paint.r<0.)mat=18;
+  if(mat==14 && paint.g<0.)mat=19;
+  if(mat==15 && tex.x>18.){mat=20;uv.x-=20.;}
   gl_Position=camera*p;
 }`;
 const pixel = `#version 300 es
@@ -107,6 +110,7 @@ in vec3 rgb, world, n, sunCoord;
 in vec2 uv;
 flat in int mat;
 uniform vec3 eye, sun;
+uniform vec4 features;
 uniform vec4 expression;
 uniform float night;
 uniform sampler2D screen, portrait, outfits;
@@ -143,12 +147,13 @@ void main(){
     float edge=pow(1.-clamp(dot(view,normal),0.,1.),3.);
     vec3 tint=mix(vec3(1.,.987,.97),vec3(.84,.895,1.),night);
     vec3 color;
+    float rimWeight=mat==16?.013:mat==15 || mat==20?.21:.124;
     if(mat==18){
       // 上齿只在笑或说话时从上唇后面露出，避免开口后出现整片黑色。
       float side=clamp(1.-1.3*uv.x*uv.x,0.,1.);
-      float teeth=(1.-smoothstep(.18,.39,uv.y))*side*smoothstep(.14,.7,expression.y);
+      float teeth=smoothstep(.0,.14,uv.y)*(1.-smoothstep(.21,.43,uv.y))*side*smoothstep(.16,.76,expression.y);
       color=mix(vec3(.22,.059,.083),vec3(.52,.17,.2),side*smoothstep(.56,1.,uv.y));
-      pixel=vec4(mix(color,vec3(.87,.77,.73),teeth)*tint,1.);
+      pixel=vec4(mix(color,vec3(.81,.715,.68),teeth)*tint,1.);
       return;
     }else if(mat==17){
       vec3 fabric=texture(outfits,uv).rgb;
@@ -159,6 +164,33 @@ void main(){
       float mask=.42+.48*wrap+.14*facing;
       color=rgb*mask+vec3(.033,.013,.005)*(1.-wrap);
       color+=.029*pow(max(dot(normal,normalize(view+key)),0.),15.);
+    }else if(mat==19){
+      // 面部和颏下的颜色分别采样，背面只取本人的肤纹。保留细微的颊色和眼部高光。
+      vec2 size=vec2(1086.,1448.);
+      vec2 p=uv*size-features.xy;
+      vec2 cheek=(features.xy+vec2(42.+p.x*.08,33.+clamp(p.y*.12,0.,15.)))/size;
+      float rear=clamp(-1.-rgb.g,0.,1.);
+      vec3 base=mix(texture(portrait,uv).rgb,texture(portrait,cheek).rgb,rear);
+      vec2 lid=vec2(p.x-sign(p.x)*features.z,p.y);
+      // 眼睑合拢时睫毛也顺着上眼皮下移，减少角膜亮斑和细线闪烁。
+      if(expression.x>.52 && rgb.b>.48){
+        float x=lid.x*.056;
+        float line=(lid.y+3.8+2.7*x*x)/max(1.8,7.-5.4*x*x);
+        float lash=(1.-smoothstep(.62,1.,abs(x)))*exp(-line*line);
+        base=mix(base,vec3(.19,.093,.102),lash*smoothstep(.52,.99,expression.x));
+      }
+      vec2 glint=lid-vec2(-3.1,-2.85)+view.xy*.78;
+      float gleam=exp(-dot(glint,glint)*.68)*smoothstep(.42,1.,rgb.b)*(1.-expression.x);
+      float gloss=max(0.,dot(normal,normalize(key+view)));
+      float face=smoothstep(-35.,-12.,p.y)*(1.-rear);
+      vec2 cheekbone=(vec2(abs(p.x),p.y)-vec2(49.,31.))/vec2(21.,19.);
+      float blush=exp(-dot(cheekbone,cheekbone))*face;
+      color=base*rgb.r*(.694+.405*wrap);
+      color+=vec3(.029,.003,.006)*blush;
+      vec2 lowerLip=vec2(p.x/13.,(p.y-features.w-5.3)/1.74);
+      float dew=exp(-dot(lowerLip,lowerLip))*smoothstep(.78,.99,rgb.b);
+      color+=(.032+.086*dew)*pow(gloss,23.)*(1.-rear)+vec3(.31,.34,.37)*gleam;
+      color+=vec3(.022,.003,.002)*face*(1.-wrap);
     }else if(mat==14){
       vec3 photo=texture(portrait,uv).rgb;
       // 发际线缝合处同时采样鬓角和后脑，侧视时不露出直边。
@@ -172,12 +204,25 @@ void main(){
       float detail=(.5+.5*cos(strand*6.283))*(1.-smoothstep(.15,.53,fwidth(strand)));
       float band=normal.y+.18*normal.z-.22*normal.x-.086*sin(uv.x*5.+along*3.);
       float sheen=exp(-29.*(band-.58)*(band-.58))+.34*exp(-94.*(band+.24)*(band+.24));
-      vec3 fiber=rgb.r<0.?texture(portrait,vec2(-rgb.r,rgb.g)).rgb*rgb.b:rgb;
-      color=fiber*(.65+.42*wrap+detail*.065);
-      color+=vec3(.81,.85,1.)*(.007+.115*sheen)*(.69+.31*detail)*wrap;
+      vec3 fiber;
+      float root=0.;
+      if(mat==20){
+        // 发根从前额延续到发际线，细丝按后脑曲率转向。
+        float t=sqrt(along/.46);
+        float run=uv.x*33.+.8*sin(18.*uv.x+.5*t);
+        float ribbon=sin(run*.74)*.107+.064*sin(run*1.51)+.065*sin(run*.317);
+        ribbon+=.062*cos(3.17*run+1.4*cos(t*8.))*(1.-smoothstep(.12,1.,fwidth(run)));
+        float glow=exp(-34.*(t-.323)*(t-.323));
+        vec3 base=vec3(.221,.157,.176)*(1.+ribbon-.18*t)+vec3(.115,.107,.126)*glow;
+        root=smoothstep(.0,1.,rgb.b);
+        fiber=mix(base,texture(portrait,vec2(-rgb.r,rgb.g)).rgb*.953,root);
+        rimWeight=mix(rimWeight,.124,root);
+      }else fiber=rgb.r<0.?texture(portrait,vec2(-rgb.r,rgb.g)).rgb*rgb.b:rgb;
+      color=fiber*mix(.65+.42*wrap+detail*.065,.694+.405*wrap,root);
+      color+=vec3(.81,.85,1.)*(.007+.115*sheen)*(.69+.31*detail)*wrap*(1.-root);
     }
     vec3 rim=mix(vec3(.65,.73,1.),vec3(1.,.814,.59),smoothstep(-.7,.74,normal.x));
-    color+=rim*edge*(mat==16?.013:mat==15?.21:.124)*(.64+.36*normal.y);
+    color+=rim*edge*rimWeight*(.64+.36*normal.y);
     pixel=vec4(color*tint,1.);
     return;
   }
@@ -279,7 +324,7 @@ export function renderer(canvas,quality) {
   const sky=program(gl,skyVertex,skyPixel,'right up back lens night');
   const lens=program(gl,skyVertex,lensPixel,'background radius amount');
   const depth=program(gl,depthVertex,depthPixel,'model lightMatrix');
-  const lit=program(gl,vertex,pixel,'model camera eye night sun lightMatrix screen shadows texel joints portrait outfits expression sway');
+  const lit=program(gl,vertex,pixel,'model camera eye night sun lightMatrix screen shadows texel joints portrait outfits expression sway features');
   const sun=unit([-.84,1.02,-.54]), matrix=sunMatrix(sun);
   const groups=[], buffers=[];
   const size=quality==='low'?1024:2048;
@@ -372,8 +417,11 @@ export function renderer(canvas,quality) {
       gl.uniformMatrix4fv(program.joints,false,g.bones);
       gl.uniform4fv(program.expression,g.expression);
       gl.uniform2fv(program.sway,g.sway);
+      gl.uniform4fv(program.features,g.features);
       const m=g.bones,e=cam.eye;
-      far=g.far && !g.featured && (e[0]-m[12])**2+(e[1]-m[13])**2+(e[2]-m[14])**2>45;
+      // 聚焦人物始终保留近景精度，背景虚化和跨过多排工位的人物共用远景索引。
+      far=g.far && !g.featured && (cam.close>0 ||
+        (e[0]-m[12])**2+(e[1]-m[13])**2+(e[2]-m[14])**2>25);
     }
     gl.uniformMatrix4fv(program.model,false,g.model);
     gl.drawElements(gl.TRIANGLES,far?g.far:g.count,g.type,far?g.offset:0);

@@ -37,7 +37,8 @@ export function distantIndices(g) {
   let cursor=0;
   for(const {base,first,h,w,count} of g.rings){
     while(cursor<first)coarse.push(g.indices[cursor++]);
-    const dx=w>=15?3:2,dy=h>8?2:1;
+    // 远处的高密度头模保留鼻尖中线和嘴唇接缝，按更大的步长连接。
+    const dx=w>=64?4:w>=15?3:2,dy=w>=64 && h>18?3:h>8?2:1;
     for(let y=0;y<h-1;y+=dy){
       const row=base+y*w,next=base+Math.min(y+dy,h-1)*w;
       for(let x=0;x<count;x+=dx){

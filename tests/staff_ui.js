@@ -107,7 +107,58 @@ const fs=require('node:fs'),path=require('node:path');
   assert.doesNotMatch(h,/<script>/);
 
   const portraits=new Set();
-  function checkModel(mesh) {
+  // 以眼平面为基准按实际高度量取半脸，避免依赖固定的网格密度。
+  function checkFace(mesh,features,tile) {
+    assert.ok(features.length===4 && features.every(Number.isFinite));
+    const [cx,cy,eye,lip]=features;
+    assert.equal(Math.floor(cy*4/1448)*4+Math.floor(cx*4/1086),tile);
+    assert.ok(eye>32 && eye<45 && lip>70 && lip<95);
+    const [upper,lower,mouth]=mesh.rings,outline=[];
+    const v=mesh.coords;
+    for(const {base,h,w} of [upper,lower]){
+      for(let y=0;y<h;y++){
+        let edge=12*(base+y*w);
+        for(let col=1;col<w;col++){
+          const n=12*(base+y*w+col);
+          if(v[n]>v[edge])edge=n;
+          assert.ok(v[n+7]<=-1,'颏下取样标记不能丢失');
+        }
+        outline.push([-v[edge+1]*1000,v[edge]*1000]);
+      }
+    }
+    function width(y){
+      const k=outline.findIndex(([h])=>h>=y);
+      const [a,x]=outline[k-1],[b,z]=outline[k];
+      return x+(y-a)*(z-x)/(b-a);
+    }
+    const spans=[21,40,57,72,85,99].map(width);
+    assert.ok(spans.every((x,j)=>j===0||x<=spans[j-1]+.2),'颊侧应连续收窄');
+    assert.ok(spans[1]-spans[2]<8 && spans[3]>60,'耳垂以下不应突然凹陷');
+    // 闭口时两侧唇线重合。开口时口腔边界跟随同一组下颌、嘴角权重。
+    const first=upper.base+upper.w*(upper.h-1);
+    assert.equal(upper.w,lower.w);
+    assert.equal(mouth.h,2);
+    let gap=0;
+    for(let j=0;j<upper.w;j++){
+      const a=first+j,b=lower.base+j;
+      for(let k=0;k<3;k++)assert.equal(v[12*a+k],v[12*b+k]);
+      const open=mesh.flex[4*a+1]-mesh.flex[4*b+1];
+      assert.ok(open>=0 && open<.009);
+      gap=Math.max(gap,open);
+      if(open<=0)continue;
+      for(const [vertex,row] of [[a,0],[b,1]]){
+        const start=mouth.base+row*mouth.w;
+        let n=start;
+        while(n<start+mouth.w && v[12*n]!==v[12*vertex])n++;
+        assert.ok(n<start+mouth.w);
+        assert.equal(v[12*n+1],v[12*vertex+1]);
+        assert.ok(Math.abs(v[12*n+2]-v[12*vertex+2])<.0002);
+        for(let k=0;k<4;k++)assert.equal(mesh.flex[4*n+k],mesh.flex[4*vertex+k]);
+      }
+    }
+    assert.ok(gap>.004);
+  }
+  function checkModel(mesh,options) {
     const used=new Set(),coarse=distantIndices(mesh);
     const wrists=[[Infinity,-Infinity],[Infinity,-Infinity]];
     let tile,shirt=false,hair=false,loose=false;
@@ -143,6 +194,7 @@ const fs=require('node:fs'),path=require('node:path');
     assert.ok(shirt && hair && tile!=null);
     assert.equal(loose,[1,5,7,9].includes(tile));
     for(const [min,max] of wrists)assert.ok(min<-.037 && max>.087,'掌面延伸到袖口内');
+    checkFace(mesh,options.features,tile);
     portraits.add(tile);
     assert.equal(used.size,JOINTS);
     assert.ok(mesh.coords.every(Number.isFinite));
@@ -182,7 +234,7 @@ const fs=require('node:fs'),path=require('node:path');
     const engine={build(draw,options){
       assert.equal(group,undefined);
       const mesh=new Mesh();draw(mesh);
-      checkModel(mesh);
+      checkModel(mesh,options);
       return group=options;
     }};
     const animate=staff(engine,d.i);
@@ -233,7 +285,7 @@ const fs=require('node:fs'),path=require('node:path');
   let chief;
   const walk=chairman({build(draw,options){
     if(options.bones){
-      const mesh=new Mesh();draw(mesh);checkModel(mesh);
+      const mesh=new Mesh();draw(mesh);checkModel(mesh,options);
       chief=options;
     }
     return options;

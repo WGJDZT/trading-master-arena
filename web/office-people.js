@@ -1,6 +1,6 @@
 /* 同一副关节驱动员工与老板。每人一个网格，交易和汇报时只更新姿势及表情。 */
 import {pose,JOINTS} from './office-model.js';
-import {head} from './office-faces.js';
+import {head,facialFeatures} from './office-faces.js';
 import {wardrobe} from './office-wardrobe.js';
 import {puppeteer,walkCycle} from './office-motion.js';
 
@@ -11,7 +11,7 @@ function figure(engine,i) {
   return engine.build(g=>{
     g.joint(1,b=>head(b,i));
     wardrobe(g,i);
-  },{bones,expression,sway:new Float32Array(2),shadow:false});
+  },{bones,expression,features:facialFeatures(i),sway:new Float32Array(2),shadow:false});
 }
 
 export function staff(engine,i) {

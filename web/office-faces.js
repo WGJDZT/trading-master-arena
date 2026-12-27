@@ -26,31 +26,78 @@ const hair=['#202742','#56343a','#681f34','#a8a2b8','#202139','#692239','#293a39
   '#57363b','#8d4932','#2d2643','#202634','#675483','#181525'];
 const sq=x=>x*x;
 const bump=(x,y)=>Math.exp(-sq(x)-sq(y));
-const tone=(v)=>[v,v,v];
-
-// 纵切面中前颅、枕骨和下巴的深度分开定义。眼高为局部原点，鼻尖朝向 +Z。
-// 鼻梁、眼窝、颧骨和口轮匝肌按每人自己的五官位置起伏。
-function relief(x,y,eye,nose,lip,s) {
-  const a=Math.abs(x);
-  return .007*bump((a-eye)/24,(y+22)/11)-.008*bump((a-eye)/21,y/12)
-    +.004*bump((a-eye)/12,y/7)+.008*bump((a-46)/24,(y-30)/23)
-    +.012*bump(x/12,(y-27)/32)+.015*s*bump(x/13,(y-nose+10)/13)
-    +.008*bump((a-15)/9,(y-nose+6)/8)-.002*bump(x/20,(y-nose-3)/5)
-    +.005*bump(x/24,(y-lip+5)/6)+.006*bump(x/20,(y-lip-6)/5)
-    -.003*bump(x/25,(y-lip-16)/6)+.005*bump(x/22,(y-lip-34)/12);
+export function facialFeatures(i) {
+  const [cx,cy,eye,,lip]=landmarks[i];
+  return new Float32Array([cx,cy,eye,lip-cy]);
 }
 
-function expression(x,y,eye,lip,lower) {
-  const a=Math.abs(x), lid=Math.exp(-(((a-eye)/17)**4));
-  const blink=(clamp(y,-9,9)-2.4*lid)*.000905*lid*Math.exp(-((y/13)**4));
-  const smile=(.0077*bump((a-28)/14,(y-lip)/20)+.002*bump((a-48)/18,(y-32)/21));
-  const open=Math.max(0,1-sq(x/28)),chin=clamp((y-lip)/23,0,1);
-  const jaw=lower?-.008*open*(1-.52*chin)-.0052*chin*Math.exp(-sq(x/47))*(1-open):0;
-  const brow=.005*bump((a-eye)/29,(y+24)/10);
+// 每个角色的半脸宽度依次取眼高、颧骨、鼻底、口角和颏部两处。末项控制鼻尖前伸。
+// 颌角和颏部单独定形，避免只缩放下半张脸时在耳垂处留下缺口。
+const contours=[
+  [89,88,80,70,51,33,1.01], [86,85,78,67,48,29,.86],
+  [90,89,82,72,53,34,1.04], [88,87,80,69,51,32,.96],
+  [89,88,81,72,53,34,1],    [86,85,79,68,49,30,.91],
+  [93,92,87,79,58,38,1.05], [87,87,81,71,51,31,.84],
+  [90,89,83,73,54,35,1.02], [86,85,78,67,48,29,.92],
+  [89,88,81,71,52,34,1],    [89,88,82,72,52,33,.96],
+  [91,90,85,76,56,36,1.06]
+];
+
+// 分段三次 Hermite 插值。两侧斜率异号时压平切线，避免颧骨、下颌产生反向凸起。
+// 下巴末端插值截面半径的平方，让曲线在最底部自然收圆。
+function section(profile,y) {
+  const last=profile.length-1;
+  let j=1;
+  while(j<last && y>profile[j][0])j++;
+  const lo=profile[j-1],hi=profile[j],span=hi[0]-lo[0];
+  const t=clamp((y-lo[0])/span,0,1),s=1-t;
+  const a=profile[Math.max(0,j-2)],b=profile[Math.min(last,j+1)];
+  const slope=(x,z)=>x*z<=0?0:2*x*z/(x+z);
+  const result=[y];
+  for(let f=1;f<lo.length;f++){
+    const radius=f===1 && lo[0]>=0;
+    const value=row=>radius?sq(row[f]):row[f];
+    const x=value(lo),z=value(hi),d=(z-x)/span;
+    const before=j===1?d:slope(d,(x-value(a))/(lo[0]-a[0]));
+    const after=j===last?d:slope(d,(value(b)-z)/(b[0]-hi[0]));
+    const v=x+(z-x)*t*t*(3-2*t)+span*s*t*(s*before-t*after);
+    result.push(radius?Math.sqrt(Math.max(0,v)):v);
+  }
+  return result;
+}
+
+// 正面深度与侧面轮廓分开控制，半侧脸仍保留眉弓、鼻翼和下唇的弧度。
+function relief(x,y,eye,n,m,b,projection) {
+  const a=Math.abs(x);
+  const bridge=(.0052*bump(x/16,(y-5)/26)+.014*bump(x/12,(y-n+23)/24)
+    +.0108*bump(x/12,(y-n+10)/10))*projection;
+  return bridge+.0046*bump((a-eye)/27,(y+21)/13)-.0073*bump((a-eye)/23,y/16)
+    +.0042*bump((a-eye)/15,y/9)+.0062*bump((a-49)/28,(y-28)/25)
+    +.0068*bump((a-14)/9,(y-n+6)/7)-.0027*bump(x/18,(y-n-2)/5)
+    +.0028*bump(x/25,(y-n-8)/7)+.0049*bump(x/21,(y-m+5)/5.5)
+    +.0051*bump(x/20,(y-m-5.8)/5.3)-.0023*bump(x/24,(y-m-16)/6)
+    +.0037*bump(x/26,(y-b+16)/12);
+}
+
+function expression(i,x,y,eye,m,b,lower) {
+  const a=Math.abs(x), lid=Math.exp(-(((a-eye)/18)**4));
+  const blink=(clamp(y,-10,10)-3.2*lid)*.000904*lid*Math.exp(-((y/15.5)**6));
+  // 原本就在微笑的角色需要更小的口角位移。
+  const lift=i===7?.0041:petite(i)?.0045:.0051;
+  const smile=lift*bump((a-29)/17,(y-m)/21)+.0024*bump((a-49)/22,(y-34)/23)
+    -(i===7?.0013*bump(a/18,(y-m)/17):0);
+  const open=Math.max(0,1-sq(x/27)),chin=clamp((y-m)/(b-m),0,1);
+  const jaw=lower?-.007*open*(1-.74*chin)-.0047*chin*Math.exp(-sq(x/55)):0;
+  const brow=.0046*bump((a-eye)/29,(y+24)/11);
   return [blink,jaw,smile,brow];
 }
 
-// 沿真实头围包覆后脑。鬓角在耳前收短，后侧沿发际线弯到颈后。
+// 正面和后脑使用同一个截面，耳侧保持连续，避免转头时头皮从鬓角露出。
+function depth(section,cos) {
+  const [,,fore,back,,side]=section;
+  return side+cos*(cos>0?fore-side:back+side);
+}
+
 function scalp(g,i,sections,k,high) {
   const [cx,cy,eye,,,,top,slope]=landmarks[i];
   const rows=[];
@@ -63,18 +110,14 @@ function scalp(g,i,sections,k,high) {
       const a=fringe+across*(2*Math.PI-2*fringe);
       const end=(petite(i)?83:69)*Math.pow(arc,.69)-5+2*Math.cos(q*3.6+i);
       const y=mix(-high-5,end,t);
-      let h=1;
-      while(h<sections.length-1 && sections[h][0]<y)h++;
-      const lo=sections[h-1],hi=sections[h],blend=(y-lo[0])/(hi[0]-lo[0]);
-      const sample=f=>mix(lo[f],hi[f],blend);
-      const w=sample(1),front=sample(2),back=sample(3);
+      const shape=section(sections,y),w=shape[1];
       const x=Math.sin(a),z=Math.cos(a);
       const r=1.019+.008*Math.sin(17*a+t*9+i);
       const v=clamp(14+(y+high)*.32+4*Math.sin(a*4+t*6),13,53);
-      const u=Math.min(sample(4)*.85,v+10)*Math.sin(a+.19*Math.sin(t*4.7+i));
-      const px=x*sample(4),side=clamp(arc*2.9,0,1);
+      const u=Math.min(shape[4]*.85,v+10)*Math.sin(a+.19*Math.sin(t*4.7+i));
+      const px=x*shape[4],side=clamp(arc*2.9,0,1);
       const projection=[-(cx+px)/1086,(cy+Math.max(y,-high+7)+slope*px/eye)/1448,side];
-      row.push([x*w*k*r,-y*k+.0012*(1-t),((front-back)+z*(front+back))*k*.5*r,
+      row.push([x*w*k*r,-y*k+.0012*(1-t),depth(shape,z)*k*r,
         (cx+u)/1086,(top+v)/1448,null,projection]);
     }
     rows.push(row);
@@ -85,71 +128,80 @@ function scalp(g,i,sections,k,high) {
 function skull(g,i) {
   const [cx,cy,eye,ny,my,chin,top,slope]=landmarks[i];
   const n=ny-cy,m=my-cy,b=chin-cy,high=cy-top;
-  const narrow=petite(i),jaw=narrow?.89:i===6?1.06:i===12?1:.962;
-  const k=(narrow?.000933:.000946)*(39/eye)**.46;
-  const crown=[119,104,113,116,110,103,106,117,117,115,118,119,111][i];
-  // y / 半宽 / 正面深度 / 后侧深度 / 正面贴图取样宽度。
+  const [temple,cheek,lower,angle,chinBase,tip,projection]=contours[i];
+  const k=(petite(i)?.000933:.000946)*(39/eye)**.46;
+  const crown=[119,104,113,116,110,103,106,115,117,115,118,119,111][i];
+  // 依次是眼高以下距离、半宽、前深、后深、正面安全取样半径、最大宽度处的前后位置。
   const sections=[
-    [-high-6,1,-8,10,1],[-high+3,41,46,65,27],[-high+14,65,66,87,42],
-    [-high+27,crown*.738,92,112,64],[-high+46,crown*.89,106,126,77],
-    [-88,crown*.972,114,132,94],[-68,crown,113,135,99],
-    [-48,(crown+102)/2,108,134,96],[-28,98,104,129,92],[-16,95,101,125,90],
-    [0,91,99,121,87],[21,88,99,115,83],[41,84,100,101,79],
-    [n,80*jaw,100,87,76*jaw],[m-12,73*jaw,101,70,70*jaw],
-    [m,68*jaw,102,55,66*jaw],[m+10,61*jaw,99,30,59*jaw],
-    [b-24,55*jaw,99,5,52*jaw],[b-14,42*jaw,99,-30,40*jaw],
-    [b-6,29*jaw,95,-47,28*jaw],[b-2,17*jaw,89,-58,16*jaw],
-    [b+2,3,77,-72,2]
+    [-high-6,1,-8,10,1,-9],[-high+3,41,46,65,27,-10],[-high+14,65,66,87,42,-11],
+    [-high+27,crown*.738,92,112,64,-11],[-high+46,crown*.89,106,126,77,-10],
+    [-88,crown*.972,114,132,94,-9],[-68,crown,113,135,99,-11],
+    [-48,(crown+100)/2,108,134,96,-13],[-28,temple+6,103,129,92,-13],
+    [-16,temple+2,100,125,89,-12],[0,temple,97,121,85,-10],
+    [23,cheek,97,115,77,-5],[n,lower,99,91,lower*.838,1],
+    [m,angle,100,54,angle*.827,11],[b-24,chinBase,97,3,chinBase*.788,32],
+    [b-9,tip,94,-41,tip*.76,59],[b-3,tip*.58,89,-58,tip*.43,70],
+    [b+1,.06,75.56,-75.44,.06,75.5]
   ];
-  const rows=sections.map(a=>a[0]);
-  rows.push(-37,-22,-10,-7,-4,4,7,10,15,31,n-9,n-4,n+5,m-7,m-3,m,m+3,m+8);
-  rows.sort((a,b)=>a-b);
-  let lower=false;
-  const face=[],mouth=[],angles=[];
-  for(let j=-21;j<=21;j++)angles.push(j*Math.PI/42);
-  for(let j=1;j<18;j++)angles.push(Math.PI*(.5+j/18));
-  for(const y of rows) {
-    let a=1;
-    while(a<sections.length-1 && sections[a][0]<y)a++;
-    const lo=sections[a-1],hi=sections[a],t=(y-lo[0])/(hi[0]-lo[0]);
-    const get=h=>mix(lo[h],hi[h],t);
-    const w=get(1),front=get(2),back=get(3),width=get(4);
-    const line=[];
-    const bottom=y>m || lower;
-    for(let j=0;j<angles.length;j++){
-      const angle=angles[j],sin=Math.sin(angle),cos=Math.cos(angle);
-      // 太阳穴和颌角向后时留在本人的肤色区域内。
-      const taper=clamp((y-2)/37,0,1)*clamp((Math.abs(sin)-.69)/.29,0,1);
-      const px=sin*width*(1-.13*taper);
-      const side=1-Math.abs(cos),under=clamp((y-42)/100,0,1);
-      const z=(front-back)*.5+cos*(front+back)*.5;
-      const x=sin*w*k;
-      // 面部比标准椭球更平，腮部以后自然收向耳侧。
-      const contour=cos>0 && y>-high+12?.014*sq(sin)*cos*(1-under*.67):0;
-      const ridge=cos>0?relief(px,y,eye,n,m,narrow?.85:1)*Math.min(1,cos*3):0;
-      const depth=z*k+contour+ridge;
-      const h=-y*k;
-      const rear=cos<-.02 && y>0;
-      const u=rear?cx+Math.sign(px)*Math.min(42,width*.82):cx+px;
-      const v=cy+(rear?clamp(y,24,49):clamp(y,-high+6,b-3)+slope*px/eye);
-      const tint=1-.08*side-.146*under*side-(rear?.084:0);
-      const f=cos>0?expression(px,y,eye,m,bottom):[0,0,0,0];
-      // 唇线分成上下两圈，开口时两圈间的暗面随下颌运动。
-      if(y===m && cos>0 && Math.abs(px)<29) {
-        if(mouth.length<(bottom?2:1))mouth.push([]);
-        mouth[mouth.length-1].push([x,h+(bottom?-.00004:.00004),depth+.00012,px/29,bottom?1:0,f,[-1,0,0]]);
+  const samples=sections.map(a=>a[0]);
+  samples.push(-high+8,-high+21,-77,-57,-37,-22,-10,-7,-4,4,7,10,15,31,38,n-13,n-9,n-6,
+    n-3,n+3,n+7,m-9,m-6,m-3,m+3,m+6,m+10,m+16,b-18,b-13,b-6,b-1);
+  const rows=Array.from(new Set(samples)).sort((a,b)=>a-b);
+  const seam=rows.indexOf(m);
+  rows.splice(seam,0,m);
+  const face=[],mouth=[[],[]],angles=[];
+  // 五官正面需要更密的采样。后脑、鬓角都用更少的截面，远景仍然对准鼻梁中心。
+  for(let j=-24;j<=24;j++){
+    const t=j/24;
+    angles.push(Math.PI*.5*t*(.848+.152*t*t));
+  }
+  for(let j=1;j<16;j++)angles.push(Math.PI*(.5+j/16));
+  for(let row=0;row<rows.length;row++) {
+    const y=rows[row],shape=section(sections,y),w=shape[1],width=shape[4];
+    const line=[],bottom=row>seam;
+    const chinFade=clamp((b+1-y)/10,0,1);
+    for(const angle of angles){
+      const sin=Math.sin(angle),cos=Math.cos(angle),r=Math.abs(sin);
+      // 中央五官保持原始比例，只在颊侧逐渐收拢纹理。最外侧的导数仍为正。
+      const extent=1.023*w;
+      const px=y< -16?sin*width:sin*extent*(1-clamp(1-width/extent,0,.247)*r**3);
+      const a=Math.abs(px),side=1-Math.abs(cos),under=clamp((y-42)/100,0,1);
+      // 嘴角天生上扬时，唇缝也沿着微笑曲线分开。
+      const arc=i===7?1.6-4.6*sq(Math.min(1,a/28)):i===8?-.95:0;
+      const v=y+(cos>0?arc*bump(a/46,(y-m)/13):0);
+      const contour=cos>0?.026*sq(sin)*cos*(1-.9*under)*clamp((y+high-12)/51,0,1):0;
+      const ridge=cos>0?relief(px,y,eye,n,m,b,projection)*Math.min(1,cos*3):0;
+      const z=depth(shape,cos)*k+(contour+ridge)*chinFade;
+      const relax=i===7 && cos>0?.00123*bump((a-28)/17,(y-m)/20):0;
+      const h=-v*k-relax,x=sin*w*k;
+      const underChin=1-chinFade;
+      const behind=Math.max(underChin*underChin,clamp(-cos*2.4,0,1)*clamp((y+8)/20,0,1));
+      // 在耳前回绕到本人的颊侧肤纹，不把原画的鬓发和背景带到下颌。
+      const edge=clamp((y-9)/21,0,1);
+      const outer=Math.max(0,a-45);
+      const faceU=px-Math.sign(px)*edge*(outer-14*Math.tanh(outer/14));
+      const u=cx+faceU;
+      const tv=cy+clamp(v,-high+6,b-3)+slope*px/eye-.21*r**5*Math.max(0,y-43);
+      const tint=1-.127*side-.133*under*side-.115*behind;
+      const f=cos>0?expression(i,px,y,eye,m,b,bottom):[0,0,0,0];
+      if(y>m){
+        // 下颌围绕耳下转动。下巴底面和正面一起运动，避免低头说话时被拉成尖角。
+        const hinge=clamp((z+.004)/.090,0,1);
+        const tip=clamp((y-m)/(b-m),0,1);
+        f[1]=mix(f[1],-.0057*hinge,tip*tip);
       }
-      line.push([x,h,depth,u/1086,v/1448,f,tone(tint)]);
+      if(y===m && cos>0 && a<31) {
+        mouth[bottom?1:0].push([x,h,z+.00006,px/28,bottom?1:0,f,[-1,0,0]]);
+      }
+      // 背面取样权重独立于正面坐标，低角度观察不会跨过唇线。
+      line.push([x,h,z,u/1086,tv/1448,f,[tint,-1-behind,cos]]);
     }
     face.push(line);
-    if(y===m)lower=true;
   }
-  // 口内面覆盖原先闭合的二圈之间，不把下唇拉成长条。
-  const seam=rows.indexOf(m);
   surface(g,face.slice(0,seam+1),'#ffffff',MAT.portrait);
   surface(g,face.slice(seam+1),'#ffffff',MAT.portrait);
   surface(g,mouth,'#572328',MAT.solid,false);
-  scalp(g,i,sections,k,high);
+  if(i===7)bobCut(g,sections,k,high);else scalp(g,i,sections,k,high);
 }
 
 // 复用本人颊侧的一小块干净肤纹，手部不需要额外的贴图。
@@ -160,16 +212,22 @@ export function skinUV(i,x,y) {
 
 function ear(g,i,s) {
   const rows=[];
-  for(let h=0;h<=10;h++) {
-    const row=[],q=h/10,y=.002-.057*q,r=.002+.010*Math.sin(Math.PI*q)**.44;
-    const x=.076+.006*(1-q),z=-.004+.009*q;
+  const base=petite(i)?.080:i===6?.086:.083;
+  for(let h=0;h<=14;h++) {
+    const row=[],q=h/14,y=.004-.059*q;
+    const r=.001+.0115*Math.sin(Math.PI*q)**.49*(1.07-.23*q);
+    const x=base-.006*q,z=-.008+.014*q;
     for(let j=0;j<16;j++){
       const a=s*j*Math.PI/8,c=Math.cos(a),v=Math.sin(a);
-      const bowl=bump((c-.09)/.54,(q-.46)/.30)*Math.max(0,v);
-      const fold=bump((v-.4)/.44,(q-.4)/.26)*Math.max(0,c);
-      const shadow=.92-.31*bowl-.33*fold-.14*bump((v+.3)/.25,(q-.4)/.42);
-      row.push([s*(x+r*(v-.36*c)-.0042*bowl),y,z+r*(c*1.35-.29*v)-.003*fold,
-        ...skinUV(i,v,q),null,[shadow,shadow*.95,shadow*.93]]);
+      // 耳轮、对耳轮与耳甲腔分层，耳垂向内收进颌线。
+      const outer=Math.max(0,v);
+      const rim=bump((Math.hypot(c*.96,(q-.42)*2.06)-.78)/.195,0)*outer;
+      const bowl=bump((c-.11)/.38,(q-.51)/.19)*outer;
+      const ridge=bump((c+.22-.17*Math.cos(q*7))/.25,(q-.44)/.27)*outer;
+      const shade=.874+.144*rim+.145*ridge-.295*bowl-.115*bump((c+.32)/.56,(q-.28)/.175);
+      const fold=.002*rim-.0052*bowl+.0024*ridge;
+      row.push([s*(x+r*(v-.32*c)+fold),y,z+r*(1.41*c-.28*v),
+        ...skinUV(i,v,q),null,[shade*1.032,shade*.93,shade*.904]]);
     }
     rows.push(row);
   }
@@ -184,7 +242,7 @@ function strand(i,variant) {
   return (s,t,light)=>{
     let x=cx+10*bias-59*t+14*s,y=top+22+27*t+13*s;
     if(i===9) {x=315+s*15+t*7+3*bias;y=836+192*t;}
-    else if(i===7) {x=856-7*Math.sin(t*2.13)+s*13;y=536+88*t;}
+    else if(i===7) {x=850-3*Math.sin(2.5*t)+s*8;y=541+78*t;light*=1.23;}
     else if(i===1) {x=373-42*t+6*s;y=64+75*t+12*s;}
     else if(i===5) {x=408-52*t+s*8;y=405+36*t+s*14;}
     else if(i===3||i===11){x=cx+13*bias-70*t+11*s;y=top+29+36*t+18*s;}
@@ -192,11 +250,68 @@ function strand(i,variant) {
   };
 }
 
+// 短发沿颞骨向下包到耳后，发尾向内扣。每行给出高度、横径、纵径、中心和开角。
+function bobCut(g,profile,k,high) {
+  const [cx,cy,eye,,,,,slope]=landmarks[7];
+  const guide=[
+    [-156,16,29,-14,1.38],[-144,62,73,-14,1.26],[-124,90,110,-12,1.17],
+    [-96,108,128,-11,1.08],[-65,115,134,-12,.96],[-38,115,134,-13,.822],
+    [-10,113,132,-14,.751],[12,114,130,-16,.765],[36,117,129,-19,.796],
+    [65,116,129,-24,.811],[88,111,126,-26,.783],[110,102,115,-25,.743],
+    [126,89,103,-25,.738],[133,74,92,-24,.719]
+  ];
+  const rows=[];
+  for(let j=0;j<=32;j++){
+    const t=j/32,y=mix(-k*(high+6)*1000-.4,133,t*(.54+.46*t));
+    const [,w,extent,shift,start]=section(guide,y);
+    const fall=clamp((y+48)/181,0,1);
+    const level=clamp(y/(k*1000),-high-6,-8);
+    const shape=section(profile,level);
+    const row=[];
+    for(let q=0;q<=68;q++){
+      const f=q/68;
+      const part=start*(1-.38*clamp((-y-22)/85,0,1))+.089*Math.exp(-sq((y+19)/35));
+      const a=part+(Math.PI*2-2*part)*f;
+      const back=Math.sin(f*Math.PI),s=Math.sin(a),c=Math.cos(a);
+      const turn=f*2*Math.PI+Math.sin(.013*y+f)*.054;
+      const ripple=Math.cos(18*turn)+.45*Math.sin(10*turn);
+      const wave=1.28*ripple+1.8*Math.sin(5*turn+.6*fall);
+      const fringe=Math.exp(-sq(back*7));
+      // 发根贴合颅骨，再沿耳后逐渐蓬松。额前过渡处的坐标和发色与头皮连续。
+      const radius=w+wave*clamp((y+150)/66,0,1);
+      const tuck=(fringe*16+2.3*ripple+6*Math.cos(turn*4))*fall**5;
+      const at=clamp((-y-2)/94,0,1);
+      const cap=at*at*(3-2*at);
+      const depthAt=depth(shape,c)*k*1000+26*s*s*Math.max(0,c)*clamp((level+high-12)/51,0,1);
+      const volume=(3.6+.51*wave+2.65*back-8*clamp((c-.35)/.42,0,1))*clamp((y+157)/23,0,1);
+      const x=s*mix(radius,shape[1]*k*1000+volume,cap);
+      const z=mix(shift+c*(extent+wave)-fringe*(5+22*fall**2),depthAt+c*volume,cap);
+      const px=s*shape[4];
+      const u=cx+px;
+      const v=cy+Math.max(level,-high+6)+slope*px/eye;
+      const root=clamp((c+.21)/.76,0,1)*clamp((-y-12)/48,0,1);
+      const flow=9*f+.016*wave+.21*Math.sin(turn*2+.01*y)+.119*s*cap;
+      row.push([x*.001,(tuck-y)*.001,z*.001,20+flow,-.46*((y+157)/290)**2,null,[-u/1086,v/1448,root]]);
+    }
+    rows.push(row);
+  }
+  surface(g,rows,hair[7],MAT.hair,false);
+  // 内侧只有耳后到发尾的一段可见。
+  surface(g,rows.slice(14).map(row=>row.slice().reverse()),hair[7],MAT.hair,false);
+  // 贴近面颊的几绺细发收向颌角，长度错开，避免挡住眼睛。
+  for(const s of [-1,1]){
+    const n=[s*.62,.02,.8];
+    const strandAt=(idx,points,w,h)=>lock(g,strand(7,idx),points,w,h,n,.48);
+    strandAt(0,[[s*38,100,72],[s*77,31,92],[s*103,-29,68],[s*73,-94,48]],1.46,1.06);
+    strandAt(1,[[s*46,107,60],[s*99,27,76],[s*108,-99,70],[s*57,-127,39]],3.2,2.4);
+    strandAt(2,[[s*56,104,48],[s*118,-8,49],[s*116,-95,39],[s*73,-132,17]],3.1,2.3);
+  }
+}
+
 // 后发与颞部是连续曲面，上方顺着颅骨收拢，下方垂至耳后、下颌或肩背。
 function cape(g,i){
-  const bob=i===7,loose=i===9;
   const n=50,rows=[];
-  const ends=loose?[.67,-.295]:[.37,-.133];
+  const ends=[.67,-.295];
   for(let j=0;j<=16;j++){
     const t=j/16,row=[];
     for(let q=0;q<=n;q++){
@@ -209,15 +324,14 @@ function cape(g,i){
       const wave=.0026*ridge+.002*Math.cos(9*a+t);
       const lift=Math.sin(Math.PI*Math.min(1,t/.67)*.62);
       const height=mix(.131,ends[1]+(.008*ridge+.014*Math.cos(5*a))*t*t,t);
-      const radius=.068+.041*lift+wave-(bob?.016*t*t*t:0);
+      const radius=.068+.041*lift+wave;
       const x=side*radius*(1-.08*root);
       const z=back*(.087+.05*lift+wave)-.008-.016*t;
-      const drop=t*t*Math.max(0,1-2.5*root)*(loose?.072:.013);
+      const drop=t*t*Math.max(0,1-2.5*root)*.072;
       const h=height+drop;
-      const hairline=loose?[314+15*Math.sin(a*4.8+t)+4*ridge,847+t*181]:
-        [856-7*Math.sin(t*2.13)+11*Math.sin(4.4*a+.5*t)+5*ridge,536+88*t+5*Math.sin(5*a)];
-      const light=(bob?1.19:1.03)+.12*ridge-.09*root-.13*t;
-      row.push([x,h,z,u*8,-t*(loose?.78:.32),null,[-hairline[0]/1086,hairline[1]/1448,light]]);
+      const hairline=[314+15*Math.sin(a*4.8+t)+4*ridge,847+t*181];
+      const light=1.03+.12*ridge-.09*root-.13*t;
+      row.push([x,h,z,u*8,-t*.78,null,[-hairline[0]/1086,hairline[1]/1448,light]]);
     }
     rows.push(row);
   }
@@ -227,9 +341,8 @@ function cape(g,i){
 
 function layers(g,i) {
   const cropped=i===6,spiky=i===2||i===10,swept=i===0||i===4||i===12;
-  const bob=i===7,free=i===9;
   const put=(id,...args)=>lock(g,strand(i,id),...args);
-  if(bob||free){
+  if(i===9){
     cape(g,i);
     // 披发从分缝沿着后脑垂下，叠住发冠和长发相接的位置。
     for(let j=0;j<12;j++){
@@ -267,10 +380,10 @@ function layers(g,i) {
           [s*(r+5-j*2)*extent,y-36+high,7-13*j]],12-j,5,n);
       }
       if(!cropped){
-        put(s,[[s*69,94,30],[s*(r+10),48,32],[s*89,-5,23],
-          [s*79,i===12?-24:-38,33]],9,6,n);
-        put(s*2,[[s*61,84,57],[s*93,72,68],[s*99,17,58],
-          [s*(spiky?99:81),-12,43]],6,3,n);
+        put(s,[[s*51,87,32],[s*(r-14),42,25],[s*89,2,21],
+          [s*77,i===12?-17:-32,37]],4,2.7,n);
+        put(s*2,[[s*39,92,55],[s*86,49,44],[s*84,12,54],
+          [s*(spiky?88:77),-10,43]],2.8,1.6,n);
       }
     }
     if(spiky||i===8)for(let j=0;j<7;j++){
@@ -307,22 +420,21 @@ function longHair(g,i) {
       g.oval(.073,.149,-.066,.007,.007,.007,'#d7ac61',9,7,MAT.metal);
     }
   }
-  const bob=i===7,free=i===9;
   for(const s of [-1,1]){
     const n=[s*.65,.02,.84];
-    if(bob||free){
+    if(i===9){
       for(let j=0;j<3;j++){
-        const y=bob?-107-8*j:-282-21*j;
-        const z=free?(j<2?149:-36):43-j*12;
+        const y=-282-21*j;
+        const z=j<2?149:-36;
         put(j,[[s*69,89,18-j*8],[s*103,75,58-j*11],
-          [s*(free?105:115),-91,64-j*14],[s*(free?107:71)+j*3,y,z]],
-          17-j,10,n,free?.88:.49);
+          [s*105,-91,64-j*14],[s*107+j*3,y,z]],
+          17-j,10,n,.88);
       }
     }
-    if(!bob) {
-      const size=free?12:i===5?4:7;
-      put(s,[[s*48,103,61],[s*97,47,71],[s*68,-21,66],[s*88,-94,62]],size,3.5,n,.42);
-      put(s*2,[[s*72,78,44],[s*86,-10,48],[s*110,-65,30],[s*89,-109,64]],2.8,1.7,n,.55);
+    if(i!==7) {
+      const size=i===9?12:i===5?4:7;
+      put(s,[[s*41,91,64],[s*87,50,80],[s*79,-14,67],[s*88,-94,62]],size*.71,2.2,n,.42);
+      put(s*2,[[s*51,79,41],[s*99,-10,37],[s*106,-65,46],[s*80,-101,56]],1.85,1.2,n,.55);
     }
     const drop=i===9?.036:i===1?.021:.012;
     const color=i===9?'#b69be7':i===1?'#8ce2c7':i===5?'#ed6679':'#edda8c';
