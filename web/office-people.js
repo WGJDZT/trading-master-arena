@@ -13,7 +13,7 @@ function figure(engine,i) {
   return engine.build(g=>{
     g.joint(1,b=>head(b,i));
     wardrobe(g,i);
-  },{bones,expression,modelIndex:i,pigment:style?rgb(style.hair):null,
+  },{bones,expression,modelIndex:i,lining:style?rgb(style.jacket):null,pigment:style?rgb(style.hair):null,
     features:facialFeatures(i),sway:new Float32Array(2),shadow:false});
 }
 
@@ -23,12 +23,16 @@ export function staff(engine,i,team='studio') {
   return puppeteer(group,i);
 }
 
-export function chairman(engine) {
-  const walk=walkCycle(figure(engine,12));
+export function chairman(engine,boss='ink') {
+  const group=figure(engine,modelFor(12,'studio',boss));
+  group.shown=false;
+  const walk=walkCycle(group);
   const contact=engine.build(g=>g.shadow(0,.029,0,1.19,1.04,.51),{alpha:true,shadow:false});
-  return function animate(player,t,cam,visible) {
+  contact.shown=false;
+  return function animate(player,t,cam,visible,preview=false) {
     walk(player,t,visible);
-    contact.shown=visible;
+    group.featured=preview;
+    contact.shown=visible && !preview && !player?.sitting;
     if(visible)contact.model=pose(player.x,0,player.z,player.angle);
   };
 }

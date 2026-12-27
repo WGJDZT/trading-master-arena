@@ -47,7 +47,7 @@ export function makeScreens() {
   function fixed(){
     sign(screens.door,'老板办公室','E X E C U T I V E   O F F I C E');
     sign(screens.lab,'算法实验室','A L G O   L A B');
-    sign(screens.week,'周复盘室','W E E K L Y   R E V I E W');
+    sign(screens.week,'交易会议室','T R A D I N G   D E S K');
     sign(screens.plaque,'董事长','C H A I R M A N');
     sign(screens.wall,'交易大厅','T R A D I N G   F L O O R');
     block(screens.brand,()=>{
@@ -185,5 +185,16 @@ export function makeScreens() {
     if (regions.length) upload(surface,prior.length?regions:null);
     prior=signatures;
   }
-  return {update,dispose(){surface.width=surface.height=1;}};
+  function meeting(info,upload){
+    if(!info)sign(screens.week,'交易会议室','T R A D I N G   D E S K');
+    else block(screens.week,()=>{
+      const {agenda,index,phase}=info,item=agenda.items[index];
+      text(agenda.title,192,37,35,gold,'center');
+      const speaker=item.i===12?'老板 · '+item.tag:item.name+' 汇报';
+      text(phase==='enter'?'请各位入座':phase==='leave'?'会议结束':speaker,192,88,26,pale,'center',360);
+      fill(0,121,384*(index+1)/agenda.items.length,6,gold);
+    },'#122c3a');
+    upload(surface,[screens.week]);
+  }
+  return {update,meeting,dispose(){surface.width=surface.height=1;}};
 }

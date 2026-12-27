@@ -427,7 +427,7 @@ body.in-office>.aurora,body.in-office::before,body.in-office>.topbar,body.in-off
 .of-idphoto{height:3.12rem;aspect-ratio:3/4;flex:none;border-radius:9px;
   background:#33465d url("/office-cast.webp") no-repeat;background-size:400% 400%;
   box-shadow:inset 0 0 0 1px #ffffff31}
-.of-idphoto.of-muse{background-image:url("/office-muse.webp");background-size:400% 300%}
+.of-idphoto.of-muse{background-image:url("/office-muse.webp");background-size:400% 400%}
 .of-identity{display:grid;gap:.17rem;margin-right:auto;white-space:nowrap}
 .of-identity>span{display:flex;align-items:center;gap:.45rem}
 .of-identity small,.of-checked{font-size:.846rem;line-height:1.32}
@@ -471,3 +471,131 @@ body.in-office>.aurora,body.in-office::before,body.in-office>.topbar,body.in-off
   #viewOffice .of-foot:has([data-report]) svg{width:1em}
 }
 @media(prefers-reduced-motion:reduce){#ofSpeech.talking .of-bars i{animation:none}}
+
+#viewOffice.of-looks :is(#ofPins,#ofHint,#ofSpeech,[data-act=wide]){display:none}
+#viewOffice.of-looks #ofCanvas{cursor:grab}
+#viewOffice .of-preview-open{
+  width:100%;display:flex;align-items:center;gap:.85rem;text-align:left;padding:.58rem .82rem;
+  color:var(--ogold);border:1px solid #e5b77559;border-radius:13px;background:linear-gradient(106deg,#64442375,#37304b42)}
+.of-preview-open .of-idphoto{height:3.56rem}
+.of-preview-open svg{margin-left:auto}
+.of-preview-open small{display:block;margin-top:.2rem}
+.of-looks-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.57rem}
+#viewOffice .of-looks-grid button{background:#708aae10;border-radius:11px;display:grid;gap:.31rem;
+  justify-items:center;padding:.41rem .12rem;border:1px solid var(--oline);font-size:.93rem;white-space:nowrap}
+#viewOffice .of-looks-grid button[aria-pressed=true]{border-color:#f8c271d9;background:#93622836;color:var(--ogold)}
+#viewOffice .of-looks-grid button:hover{background-color:#a7c0df24}
+.of-looks-grid .of-idphoto{height:auto;width:78%;max-width:4.5rem}
+.of-look-name{font-size:.94rem;color:var(--ogold)}
+@container (max-width:410px){
+  .of-looks-grid{gap:.33rem}
+  #viewOffice .of-looks-grid button{font-size:clamp(.8rem,3.67cqi,.95rem)}
+  .of-look-name{font-size:.83rem}
+}
+@media(max-width:759px) and (orientation:portrait){
+  #viewOffice.of-looks #ofPanel{height:47%;top:auto}
+  .of-looks-grid .of-idphoto{max-width:3.45rem}
+}
+@media(max-width:759px) and (orientation:landscape){
+  #viewOffice.of-looks #ofPanel{width:49%;right:0;left:auto}
+}
+@container (max-width:316px){
+  .of-looks-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .of-look-name{display:none}
+}
+
+/* 会议安排、会中镜头和双行字幕。 */
+#viewOffice .of-slot{display:flex;align-items:center;gap:.91rem;border-radius:14px;
+  background:linear-gradient(100deg,#294460a8,#1d3951a6);border:1px solid var(--oline);padding:.9rem;margin-bottom:.58rem}
+.of-slot strong,.of-subject b{color:var(--ogold);font-size:1.24rem;white-space:nowrap}
+.of-slot>span{display:block;margin-right:auto}
+.of-slot .of-pill{font-size:.77rem;margin-left:6px}
+.of-slot small,.of-subject small{display:block;color:var(--osub);font-size:.88rem;margin-top:2px}
+#viewOffice .of-slot button,#viewOffice #ofConference button{
+  background:#c9f2f112;padding:.54rem .71rem;border-radius:10px;color:var(--oaqua);white-space:nowrap}
+#viewOffice .of-slot button:hover,#viewOffice #ofConference button:hover{background:#cae6fe24;color:white}
+#viewOffice .of-slot button{display:flex;gap:.25rem;align-items:center;font-size:.93rem;font-weight:600}
+.of-summary{padding:.55rem .16rem;border-bottom:1px solid var(--oline)}
+.of-summary>b,.of-brief small{color:var(--oaqua)}
+#viewOffice .of-summary button{float:right;display:flex;align-items:center;gap:.13rem;
+  color:var(--ogold);font-size:.88rem;padding:.14rem .12rem .21rem .72rem}
+#viewOffice .of-summary button:hover{color:white}
+#viewOffice .of-summary button svg{width:.98rem;height:.98rem}
+#viewOffice .of-summary p{margin:.24rem 0}
+#viewOffice.of-meeting :is(#ofHeader,#ofFeed,#ofMap,#ofActions,#ofSpeech,#ofPins){display:none}
+#viewOffice.of-meeting #ofCanvas{cursor:default}
+#ofConference{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;
+  justify-content:space-between;padding:var(--opad);padding-bottom:calc(var(--opad) + env(safe-area-inset-bottom));
+  background:linear-gradient(#030f2073,transparent 23%,transparent 62%,#04132591)}
+#ofConference>div{pointer-events:auto;background:linear-gradient(105deg,#0c1d30ef,#10263bee);max-width:100%;
+  box-shadow:0 8px 35px #030a1f42;backdrop-filter:blur(14px)}
+.of-session-top,.of-views,.of-meet-actions,.of-step,.of-lines,.of-timeline{display:flex;align-items:center}
+.of-session-top{gap:1rem;padding:.64rem .86rem .64rem 1.26rem;width:min(100%,61rem);justify-content:space-between}
+.of-subject{min-width:0}
+.of-subject b{font-size:1.17rem}
+.of-meet-actions,.of-views,.of-step{gap:.39rem}
+#viewOffice #ofConference .of-views button{background:transparent;color:var(--osub)}
+#viewOffice #ofConference .of-views button[aria-pressed=true]{color:var(--ogold);background:#f9ce7626}
+#viewOffice #ofConference [data-act="dismiss"]{color:#ffd4bf;background:#f78f6524}
+.of-session-bottom{width:min(100%,54rem);padding:.86rem 1.16rem 1rem}
+.of-lines{gap:1rem}
+.of-lines .of-idphoto{height:5.23rem;box-shadow:inset 0 0 0 1px #ffce845c}
+.of-say{min-width:0;margin-right:auto}
+.of-say b{font-size:1.12rem;color:var(--ogold)}
+.of-say small{font-size:.9rem;color:var(--osub);margin-left:.54rem}
+.of-say p{font-size:clamp(1rem,1.31vw,1.24rem);letter-spacing:.017em;line-height:1.65;margin:.14rem 0 0;overflow-wrap:anywhere}
+.of-step{align-self:stretch}
+#viewOffice #ofConference .of-step button{padding:.78rem .52rem;display:grid;place-items:center}
+.of-timeline{gap:.78rem;color:var(--oaqua);font-size:.88rem;margin-bottom:.48rem}
+.of-timeline i{flex:1;background:#bccfd839;height:3px;border-radius:3px;overflow:hidden}
+.of-timeline em{display:block;background:linear-gradient(90deg,#46c5be,#a1f3d4);height:100%}
+#viewOffice .of-dock [data-act="hall"][aria-pressed=true]{color:var(--oaqua);background:#84e6d71c}
+@container (max-width:420px){
+  #viewOffice .of-slot{gap:.45rem;padding:.68rem}
+  #viewOffice .of-slot button{font-size:.89rem;padding:.61rem .49rem}
+  .of-slot button svg{display:none}
+  .of-slot strong{font-size:1.06rem}
+  .of-slot small{font-size:.8rem}
+}
+@media(max-width:920px){
+  #viewOffice .of-dock button{gap:4px;padding-inline:.48rem}
+}
+@media(max-width:759px){
+  .of-dock{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .of-session-top{padding:.6rem .75rem;gap:.23rem;flex-wrap:wrap}
+  .of-views{justify-content:center}
+  .of-session-bottom{padding:.66rem .84rem}
+  .of-lines{gap:.56rem}
+  .of-lines .of-idphoto{height:3.63rem}
+  .of-say p{line-height:1.53}
+  .of-step{flex-direction:column;align-self:center}
+  #viewOffice #ofConference .of-step button{padding:.43rem .39rem}
+  #viewOffice #ofConference button{font-size:.91rem;padding:.49rem .52rem}
+}
+@media(max-width:615px){
+  #viewOffice .of-dock{width:calc(100vw - 14px)}
+  .of-subject b{font-size:1.01rem}
+  .of-subject small{font-size:.79rem}
+  .of-views{order:3;flex-basis:100%;border-top:1px solid var(--oline);padding-top:.27rem}
+  .of-timeline{font-size:.81rem;margin-bottom:.24rem}
+  .of-say b{font-size:1.02rem}
+  #viewOffice .of-dock [data-act="tour"] span{font-size:0}
+  #viewOffice .of-dock [data-act="tour"] span:after{content:attr(data-short);font-size:.81rem}
+  #viewOffice .of-dock [data-act="cam"] span{font-size:.75rem;letter-spacing:-.04em}
+}
+@media(max-height:540px){
+  #ofConference{padding:6px}
+  .of-session-top,.of-session-bottom{padding:.37rem .7rem}
+  .of-lines .of-idphoto,.of-subject small{display:none}
+  .of-step{flex-direction:row}
+  .of-timeline{margin:0;font-size:.76rem}
+  .of-say p{font-size:.92rem;display:inline;line-height:1.31;margin-left:.52rem}
+  .of-say small{display:none}
+  .of-say b{font-size:.97rem}
+  #viewOffice #ofConference button{padding:.38rem .43rem}
+}
+@media(max-width:395px){
+  .of-lines .of-idphoto{display:none}
+  .of-meet-actions{gap:.2rem}
+  #viewOffice .of-dock button{gap:2px;font-size:.756rem}
+}

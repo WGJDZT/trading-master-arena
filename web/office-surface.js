@@ -40,8 +40,9 @@ export function distantIndices(g) {
     // 远处的高密度头模保留鼻尖中线和嘴唇接缝，按更大的步长连接。
     const joint=(g.coords[base*12+11]>>4)-1;
     const small=joint>=13 && w<15;
-    const dx=w>=48?4:w>=15 || small?3:2;
-    const dy=w>=18 && h>18?3:h>8 || small || reverse?2:1;
+    const head=joint===1,face=head && w>=64;
+    const dx=face?8:w>=36?4:w>=15 || small || head && w>=7?3:2;
+    const dy=face?4:head && h>10 || w>=18 && h>18?3:h>8 || small || reverse?2:1;
     for(let y=0;y<h-1;y+=dy){
       const row=base+y*w,next=base+Math.min(y+dy,h-1)*w;
       for(let x=0;x<count;x+=dx){

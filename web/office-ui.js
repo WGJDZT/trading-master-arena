@@ -1,6 +1,6 @@
-import {modelFor,styleOf} from './office-styles.js';
+import {bosses,modelFor,styleOf} from './office-styles.js';
 /* 场景界面与原看板使用同一份快照及 B/S、复盘、候选 K 线弹窗。 */
-import {esc,cash,signed,price,percent,ratio,china,minute,valid,tone,sortRows,commonPositions} from './office-data.js';
+import {esc,cash,signed,price,percent,ratio,china,minute,valid,tone,meetingHours,meetingDate,sortRows,commonPositions} from './office-data.js';
 import {places} from './office-floor.js';
 import {canPerform,persona,stamp} from './office-personality.js';
 
@@ -63,13 +63,15 @@ export const shell=()=>`
     <div id="ofHint" aria-live="polite"></div>
     <div class="of-glass of-dock">
       <button data-act="directory" title="打开员工名册">${icon('people')}<span>员工</span><small id="ofCount"></small></button>
-      <button data-act="tour" id="ofTour">${icon('route')}<span>开始巡查</span></button>
+      <button data-act="tour" id="ofTour">${icon('route')}<span data-short="巡查">开始巡查</span></button>
+      <button data-act="hall" title="会议安排与托管" aria-pressed="false">${icon('talk')}<span>会议</span></button>
       <button data-act="hq" title="H 回办公室">${icon('home')}<span>办公室</span></button>
       <button data-act="cam" title="V 切换第一人称与跟随视角">${icon('cam')}<span id="ofCamText">第一人称</span></button>
       <button data-act="map" id="ofMapBtn" title="M 楼层全景">${icon('map')}<span>全景</span></button>
     </div>
   </div>
   <div class="of-glass" id="ofFeed" hidden></div>
+  <section id="ofConference" aria-label="交易会议" hidden></section>
   <section id="ofSpeech" aria-label="员工汇报" hidden></section>
   <aside class="of-glass" id="ofPanel" aria-label="巡查详情" hidden></aside>
   <div id="ofToast" role="status" hidden></div>
@@ -217,7 +219,7 @@ const ages=[23,22,25,24,27,23,26,21,22,25,21,20];
 function portrait(i,team) {
   const fresh=!!styleOf(modelFor(i,team));
   return `<span class="of-idphoto${fresh?' of-muse':''}" aria-hidden="true"
-    style="background-position:${i%4*100/3}% ${Math.floor(i/4)*100/(fresh?2:3)}%"></span>`;
+    style="background-position:${i%4*100/3}% ${Math.floor(i/4)*100/3}%"></span>`;
 }
 function directory(d,s){
   const list=s.order==='i' ? d.rows : sortRows(d.rows,s.order);
@@ -287,7 +289,7 @@ function lab(d,s) {
   return panel('算法实验室 '+badge('贪心算法'),'',body,
     link('#/greedy','逐轮演化与收益')+'<button data-act="hq">回办公室</button>',s);
 }
-function weekly(d,s) {
+function weekly(d,s,main) {
   const reviews=d.rows.flatMap(r=>(r.a.reviews||[]).map(n=>({n,r})));
   const dates=[...new Set(reviews.map(x=>x.n.day))].sort().reverse();
   const day=dates.includes(s.reviewDay)?s.reviewDay:dates[0];
@@ -296,14 +298,102 @@ function weekly(d,s) {
   const body=list.length ? title(esc(day)+' 收盘笔记',badge(list.length+' 份'))+
     list.map(({r,n})=>note(r,n,`<div class="of-line">${staffName(r)} ${amt(n.day_pnl)} ${icon('right')}</div>`)).join('') :
     empty('暂无近期复盘笔记');
-  return panel('周复盘室',head,body,link('#/weekly','周报、历史周与打印')+'<button data-act="hq">回办公室</button>',s);
+  return panel('交易会议室',main+head,body,link('#/weekly','周报、历史周与打印')+'<button data-act="hq">回办公室</button>',s);
 }
 const setting=(s,k,label,choices)=>title(label)+`<div class="of-switch" data-option="${k}">
   ${choices.map(([value,name])=>tab('set',name,value,s[k]===value)).join('')}</div>`;
+const hosting=s=>setting(s,'host','会议托管',[['off','手动召集'],['on','交易日自动开会']]);
+function schedule(s,kind,label){
+  const hours=meetingHours[kind].slice().sort().map(v=>[v,v]);
+  return setting(s,kind,label,hours);
+}
+
+function meetingRoom(d,s) {
+  const main=tabs('page',[['','会议安排'],['minutes','会议纪要'],['week','周复盘']],s.page);
+  if(s.page==='week')return weekly(d,s,main);
+  const foot=link('#/weekly','查看周报')+'<button data-act="settings">场景设置</button>';
+  if(s.page==='minutes'){
+    const book=s.minutes,a=book?.[s.minuteTab];
+    const toggle=book?.morning && book.review?'<div class="of-switch">'+
+      tab('minute','早会','morning',s.minuteTab==='morning')+
+      tab('minute','复盘会','review',s.minuteTab==='review')+'</div>':'';
+    const body=!a?empty('本次进入公司后还没有完成会议。'):
+      toggle+title(a.title,badge(a.date))+a.items.map(t=>{
+        const visit=t.i!==12 && d.byId.has(t.id)?
+          `<button data-who="${esc(t.id)}">去工位 ${icon('right')}</button>`:'';
+        const status=t.presented===false?' '+badge('未发言 · 书面材料'):'';
+        return `<div class="of-summary">${visit}<b>${esc(t.name)}</b>${status}<p>${esc(t.line)}</p></div>`;
+      }).join('')+'<p class="of-note">早会和复盘会各保留最近一份。离开 3D 公司、刷新或跨日后清空。</p>';
+    return panel('交易会议室',main,body,foot,s);
+  }
+  const reviewed=meetingDate(d),held=s.held?.day===d.today?s.held:{};
+  const live=s.host==='on';
+  const card=(kind,caption,description,ready=true)=>`<div class="of-slot">
+    <strong>${esc(s[kind])}</strong>
+    <span><b>${caption}</b>${held[kind]?badge('今日已开'):''}<small>${esc(description)}</small></span>
+    <button data-meet="${kind}" ${s.flat||!ready?'disabled':''}>${icon('play')}立即开会</button></div>`;
+  const body=title('会议日程',badge('北京时间'))+
+    card('morning','交易早会','当前持仓与选股重点')+
+    card('review','收盘复盘会',reviewed?reviewed+' · 盈亏与成交':'还没有收盘数据',!!reviewed)+
+    hosting(s)+
+    (s.flat?'<p class="of-note">请恢复 3D 场景后再开会。</p>':
+      '<p class="of-note">'+(d.closed?'今天休市，可手动开会。':'')+
+      (live?'请保持 3D 公司在前台。巡查和查看面板时会顺延，早会补开到 09:30 前，复盘补开到当天结束。':
+        '开启后，3D 公司在前台时，每个交易日自动召集两次会议。会议只读看板快照。')+'</p>')+
+    (live?schedule(s,'morning','早会时间')+schedule(s,'review','复盘时间'):'')+
+    (s.reduced || s.motion==='instant'?'<p class="of-note">当前使用直接入座。关闭减少动效并将自动寻路设为「走过去」，即可看到集合和返回工位。</p>':'')+
+    setting(s,'voice','汇报方式',[['off','只看字幕'],['local','字幕和本机语音']]);
+  return panel('交易会议室',main,body,foot,s);
+}
+
+export function meetingHUD(m,s){
+  const {agenda,index,phase,paused,count}=m;
+  const talk=phase==='talk',leave=phase==='leave',item=agenda.items[index];
+  const size=agenda.items.length;
+  const status=leave?'返回工位':talk?(item.i===12?item.tag:(index+' / '+(size-2))):'入场';
+  const speaker=item.i===12?12+Math.max(0,bosses.findIndex(([k])=>k===s.boss)):item.i;
+  const view=(k,name)=>tab('view',name,k,m.view===k);
+  const previous='<button data-act="earlier" aria-label="上一位" '+(!index?'disabled':'')+'>'+icon('left')+'</button>';
+  const next='<button data-act="later" aria-label="'+(index===size-1?'散会':'下一位')+'">'+icon('right')+'</button>';
+  const lines=talk?`${portrait(speaker,s.team)}<div class="of-say" aria-live="polite">
+    <b>${esc(item.name)} <small>${esc(item.tag)}</small></b><p>${esc(item.line)}</p></div>
+    <div class="of-step">${previous}${next}</div>`:
+    `<div class="of-say"><b>${leave?'会议结束':'全员集合'}</b><p>${leave?'已回到工位':'已入座'}　${count} / ${size-1}</p></div>
+    <button data-act="later">${leave?'直接返回':'直接入座'} ${icon('right')}</button>`;
+  return `<div class="of-session-top of-glass">
+    <div class="of-subject"><b>${esc(agenda.title)}</b><small>${esc(agenda.date)}</small></div>
+    <div class="of-views">${view('auto','自动')}${view('wide','全景')}${talk?view('chair','老板席'):''}</div>
+    <div class="of-meet-actions"><button data-act="hold">${paused?'继续':'暂停'}</button>
+    <button data-act="dismiss">${talk?'散会':'退出'}</button></div></div>
+    <div class="of-session-bottom of-glass"><div class="of-timeline">
+    <span>${paused?'已暂停':status}</span><i><em style="width:${talk?(index+1)*100/size:count*100/(size-1)}%"></em></i></div>
+    <div class="of-lines">${lines}</div></div>`;
+}
+
+function looks(d,s){
+  const person=s.look===12?null:d?.rows[s.look];
+  const name=person?esc(person.name)+' · '+ages[s.look]+' 岁':'老板 · 28 岁';
+  const group=bosses.map(([key,label],i)=>tab('boss',
+    portrait(12+i,'studio')+'<span>'+label+'</span>',key,s.boss===key && !person)).join('');
+  const staff=(d?.rows||[]).slice(0,12).map(r=>tab('look',
+    portrait(r.i,s.team)+'<span>'+esc(r.name)+'</span>',r.i,r.i===s.look)).join('');
+  return panel('角色造型 '+badge(person?persona(person.id).trait:'老板'),'',
+    title('老板造型',badge('选择后自动保存'))+'<div class="of-looks-grid">'+group+'</div>'+
+    title('员工近景')+'<div class="of-looks-grid">'+staff+'</div>'+
+    '<p class="of-note">拖动人物可转动视角，滚轮或双指可缩放。这里只看造型，不计入巡查。</p>',
+    '<button data-act="settings">'+icon('left')+' 返回设置</button>'+
+    '<span class="of-look-name">'+name+'</span><button data-act="front">'+icon('refresh')+' 正面</button>',s);
+}
 function options(s) {
+  const selected=bosses.findIndex(([key])=>key===s.boss);
+  const boss=selected<0?0:selected;
   return panel('场景设置','',
+    (s.flat?'':'<button class="of-preview-open" data-act="looks" '+(s.pendingTeam?'disabled':'')+'>'+
+      portrait(12+boss,'studio')+'<span>角色造型<small>老板 · '+bosses[boss][1]+'　查看全员近景</small></span>'+icon('right')+'</button>')+
     setting(s,'team','员工造型',[['studio','清甜与御姐'],['mixed','男女混合']])+
     `<p class="of-note" role="status">${s.pendingTeam?'正在切换造型…':s.team==='mixed'?'保留八位男员工和四位新造型女员工。':'十二位女员工，各有自己的发型和穿搭。'}</p>`+
+    hosting(s)+title('开会时间','<button data-act="hall">会议安排 '+icon('right')+'</button>')+
+    '<p class="of-note">'+s.morning+' 交易早会　'+s.review+' 收盘复盘会 · 北京时间。仅在 3D 公司前台自动召集。</p>'+
     setting(s,'light','窗外时间',[['auto','跟随北京时间'],['day','白天'],['night','夜景']])+
     setting(s,'quality','画面与功耗',[['low','节能'],['auto','均衡'],['high','高清']])+
     setting(s,'tags','工位铭牌',[['name','姓名'],['day','每日盈亏'],['off','隐藏']])+
@@ -322,11 +412,12 @@ function options(s) {
 }
 export function panelHTML(d,s) {
   if(s.panel==='settings') return options(s);
+  if(s.panel==='looks') return looks(d,s);
   if(!d) return panel('等待连接','',empty('正在读取公司总览'),'<button data-act="retry">重新读取</button>',s);
   if(s.panel==='directory') return directory(d,s);
   if(s.focus===12) return headquarters(d,s);
   if(s.focus===13) return lab(d,s);
-  if(s.focus===14) return weekly(d,s);
+  if(s.focus===14) return meetingRoom(d,s);
   const r=d.rows[s.focus];
   if (!r) return directory(d,s);
   return worker(d,r,s);

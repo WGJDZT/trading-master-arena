@@ -104,16 +104,65 @@ function hands(role,act,clock,main,rest) {
   return energy>.82?[.163,.618+.013*beat,.157,.31,.07,.18,.32]:[.106,.523,.18,.03,-.12,.69,.78];
 }
 
+// 走到会议室、落座和听讲都用原来的人物关节。转头看当前发言者，手势沿用各自的习惯。
+function atTable(group,kit,p,i,role){
+  const {part,arm,leg,child,height}=kit;
+  const {x,z,angle,sitting,moving,stride,clock,talk,look,reduced}=p;
+  const seated=sitting,step=sin(stride)*moving,breath=reduced?0:sin(clock*1.72+i);
+  const speaking=talk>=0 && !reduced;
+  const rhythm=role.tempo,beat=speaking?sin(talk*4.7*rhythm):0;
+  const hip=1.018-.338*seated-.066*step*step;
+  const turn=seated*look;
+  const incline=.026*moving+.037*seated+(speaking?beat*.022:0);
+  pose(x,hip,z,angle-.076*step,0,0,part[8]);
+  pose(x,hip+.003*breath,z,angle+.109*step+.241*turn,incline,.016*step,part[0]);
+  child(1,part[0],0,height+(i===12?.244:.233),.032,
+    .759*turn-.093*step+.02*breath,beat*.045+.015*breath-incline*.69,.008*step+.016*breath);
+  const exp=group.expression;
+  exp[0]=reduced?0:ease(1-Math.abs((clock+i*.644)%(3.17+i*.057)-.135)/.115);
+  exp[1]=speaking?.092+.69*Math.abs(sin(talk*11.76*rhythm)*cos(talk*4.03)):0;
+  exp[2]=p.mood*.26+(speaking?.09:0);
+  exp[3]=speaking?.17*beat:.034*breath;
+  if(group.sway){
+    group.sway[0]=-.018*step+.006*beat;
+    group.sway[1]=.009*moving*cos(stride*2);
+  }
+  const gesture=speaking?ease(talk*2)*ease((p.remaining-.1)*1.7)*(.6+.39*cos(talk*2.4)):0;
+  for(let j=0;j<2;j++){
+    // 起坐时根据髋部高度、脚踝落点反解膝盖，避免中途脚底穿过地面。
+    const s=j*2-1,lift=Math.max(0,s*cos(stride))*moving;
+    const h=hip-.09-.13*lift;
+    const fwd=.343*step*s+.391*seated,base=Math.atan2(-fwd,h);
+    const bend=Math.acos(clamp(Math.hypot(h,fwd)/(thigh+shin),0,1));
+    leg(j,s,part[8],s*(.064+.02*seated),base-bend,base+bend,.216*lift);
+    const walking=[i===12?.283:.261,-.079+.043*step*step,.039-.211*step*s,3.06+.21*step,.035,.18,.24];
+    const writing=[.159,.285+.008*breath,.468,1.612,.09,.116,.21];
+    if(gesture && (j===i%2 || role.signature==='calm')){
+      const hand=signature(role.signature,talk+j*.5);
+      for(let k=0;k<7;k++)writing[k]=mix(writing[k],hand[k],gesture);
+    }
+    const pose=walking.map((v,k)=>mix(v,writing[k],seated));
+    pose[0]*=s;
+    arm(j,s,pose,seated<.48);
+  }
+}
+
 export function puppeteer(group,i) {
   const d=desks[i],k=d.side,x=d.x+.407*k,z=d.z-.846;
-  const {part,arm,leg,child,height}=rig(group,i);
+  const kit=rig(group,i),{part,arm,leg,child,height}=kit;
   const expression=group.expression;
   let turn=0,hidden=true,follow=0,tiltLag=0;
-  return function animate(t,dt,player,active,working,cut,actor,reduced) {
+  return function animate(t,dt,player,active,working,cut,actor,reduced,conference) {
     group.featured=active;
     group.shown=!cut;
     if (cut) {if(!hidden)group.sway?.fill(0);hidden=true;return;}
     const role=actor?.role||persona('');
+    if(conference && !conference.home){
+      hidden=true;
+      group.featured=conference.featured;
+      atTable(group,kit,conference,i,role);
+      return;
+    }
     const mood=actor?.mood||0,act=actor?.action;
     const near=distance(player,d.goal)<1.94;
     const talk=actor?.talk??-1, speaking=talk>=0 && !reduced;
@@ -183,17 +232,26 @@ export function puppeteer(group,i) {
 }
 
 export function walkCycle(group) {
-  const {part,arm,leg,child,height}=rig(group,12);
+  const kit=rig(group,12),{part,arm,leg,child,height}=kit;
   return function animate(player,t,visible) {
     group.shown=visible;
     if(!visible)return;
+    if(player.sitting!=null){
+      atTable(group,kit,player,12,persona(''));
+      return;
+    }
+    group.expression.fill(0);
     const {x,z,angle,stride,moving}=player;
     const walk=sin(stride)*moving,breath=sin(t*1.71);
     const hip=1.018-.081*walk*walk;
     pose(x,hip,z,angle-.089*walk,0,0,part[8]);
     pose(x,hip+.003*breath,z,angle+.107*walk,.039*moving,.018*walk,part[0]);
-    child(1,part[0],0,height+.238,.031,.032*breath-.093*walk,.014,.01*walk);
+    child(1,part[0],0,height+.244,.031,.032*breath-.093*walk,.014,.01*walk);
     group.expression[0]=ease(1-Math.abs(t%4.05-.12)/.11);
+    if(group.sway){
+      group.sway[0]=-.014*walk;
+      group.sway[1]=.008*moving*cos(stride*2);
+    }
     for(let j=0;j<2;j++){
       const s=j*2-1,step=s*walk;
       // 摆动脚在前移中段离地，支撑脚贴地。髋、膝由脚跟落点反推。

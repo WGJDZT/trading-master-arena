@@ -2,11 +2,12 @@
 'use strict';
 const assert=require('node:assert/strict');
 (async()=>{
-  const {entry,places,desks,room,free,step,visible,distance,route,nearest,walls}=await import('../web/office-floor.js');
-  const {advance,character,startPath,view,pick,arrive,ground}=await import('../web/office-play.js');
+  const {entry,places,desks,room,free,step,visible,distance,route,nearest,walls,planMeeting,alongTrack}=await import('../web/office-floor.js');
+  const {advance,character,startPath,view,pick,arrive,ground,assemble,advanceMeeting}=await import('../web/office-play.js');
   const {miniPick}=await import('../web/office-map.js');
-  const {snapshot,changes,patrolOrder,commonPositions,sortRows,china,cash}=await import('../web/office-data.js');
-  const {panelHTML,totals}=await import('../web/office-ui.js');
+  const {snapshot,changes,patrolOrder,commonPositions,sortRows,china,cash,meetingDue}=await import('../web/office-data.js');
+  const {meetingAgenda}=await import('../web/office-personality.js');
+  const {panelHTML,totals,meetingHUD}=await import('../web/office-ui.js');
   assert.equal(desks.length,12);
   const points=[entry,...places.map(p=>p.goal)];
   for(const from of points) for(const to of points) {
@@ -54,7 +55,7 @@ const assert=require('node:assert/strict');
       s.focus=null;
     }
   }
-  assert.equal(room(s.person),'周复盘室');
+  assert.equal(room(s.person),'交易会议室');
   assert.equal(room(places[12].goal),'老板办公室');
   assert.equal(room(places[13].goal),'算法实验室');
   assert.ok(startPath(s,entry,7));
@@ -112,6 +113,95 @@ const assert=require('node:assert/strict');
   const closed=snapshot(rest);
   assert.equal(closed.period,'01-05 收盘');
   assert.equal(closed.pnl,-30);
+  // 合成时钟验证日程边界、休市、旧快照和一日一次。手动复盘不得跨日补齐缺失项。
+  const at=(h,m)=>Date.UTC(2024,0,8,h-8,m)/1000;
+  const schedule={host:'on',morning:'09:10',review:'15:05'};
+  const am=snapshot({...o,now:at(9,10)}),pm=snapshot({...o,now:at(15,5)});
+  const held={day,morning:true};
+  assert.equal(meetingDue(am,at(9,9),schedule),'');
+  assert.equal(meetingDue(am,at(9,10),schedule),'morning');
+  assert.equal(meetingDue(am,at(9,11),schedule,held),'');
+  assert.equal(meetingDue(am,at(9,15),schedule,{...held,day:fri}),'morning');
+  assert.equal(meetingDue(am,at(9,29),{...schedule,host:'off'}),'');
+  assert.equal(meetingDue(am,at(9,30),schedule),'');
+  assert.equal(meetingDue(closed,at(9,12),schedule),'');
+  assert.equal(meetingDue(am,at(15,5),schedule),'');
+  assert.equal(meetingDue(pm,at(15,4),schedule),'');
+  assert.equal(meetingDue(pm,at(15,5),schedule,held),'review');
+  assert.equal(meetingDue(pm,at(15,5)+86400,schedule),'');
+  assert.equal(meetingDue(pm,at(15,5),schedule,{day,review:true}),'');
+  const untouched=structuredClone(o);
+  const morning=meetingAgenda(am,'morning'),review=meetingAgenda(closed,'review');
+  assert.equal(morning.items.length,5);
+  assert.match(morning.items[1].line,/最大持仓是测试/);
+  assert.equal(review.day,fri);
+  assert.equal(meetingAgenda(d,'review').day,fri);
+  assert.match(review.items.at(-1).line,/合计亏损 0.30 元/);
+  const uneven=structuredClone(rest);
+  uneven.agents[0].reviews[0].day='2024-01-04';
+  const partial=meetingAgenda(snapshot(uneven),'review');
+  assert.equal(partial.items[1].value,undefined);
+  assert.match(partial.items.at(-1).line,/暂不合计/);
+  const final=structuredClone(o);
+  final.now=at(15,7);
+  final.agents[0].reviews.unshift({day,day_pnl:260,day_fills:4,day_closed:2,day_wins:1});
+  const result=meetingAgenda(snapshot(final),'review');
+  assert.equal(result.day,day);
+  assert.match(result.items[1].line,/盈利 2.60 元。成交 4 笔。完整平仓 2 轮，盈利 1 轮/);
+  assert.match(result.items[2].line,/盘后快照.*待核对/);
+  assert.deepEqual(o,untouched);
+  assert.equal(meetingAgenda(snapshot({...rest,agents:agents.map(a=>({...a,reviews:[]}))}),'review'),null);
+  // 全员进出使用原路径，不能把计时属性写回共享寻路节点。
+  const start=character(),saved=structuredClone(start);
+  const plan=planMeeting(start);
+  assert.equal(plan.tracks.length,13);
+  assert.equal(new Set(plan.tracks.map(t=>t.seat)).size,13);
+  assert.ok(plan.duration>0 && plan.duration<35);
+  for(const from of [...points,{x:-7.52,z:-15}]){
+    const test=planMeeting({...from,angle:0});
+    for(const p of test.tracks){
+      const before=alongTrack(p,0),after=alongTrack(p,test.duration);
+      assert.ok(before.home && after.arrived);
+      assert.ok(distance(before,p.origin)<.001 && distance(after,p.seat)<.001);
+      assert.ok(distance(after,alongTrack(p,test.duration,true))<.001);
+      for(let j=p.i===12?1:3;j<p.path.length-3;j++)assert.ok(visible(p.path[j-1],p.path[j]));
+    }
+  }
+  for(let t=0;t<plan.duration;t+=.08){
+    const track=plan.tracks.map(p=>alongTrack(p,t));
+    track.forEach((p,j)=>{
+      assert.ok(Number.isFinite(p.angle) && p.sitting>=0 && p.sitting<=1);
+      for(let k=0;k<j;k++)assert.ok(distance(p,track[k])>.5);
+    });
+  }
+  assert.deepEqual(start,saved);
+  assert.ok(!('at' in places[14].goal));
+  const session=assemble(planMeeting(start,3),morning);
+  const speakers=new Set();
+  for(let n=0;n<1800;n++){
+    if(!advanceMeeting(session,.1))break;
+    if(session.phase==='talk'){
+      const i=morning.items[session.index].i;
+      assert.ok(session.motion[i].featured && session.motion[i].arrived);
+      speakers.add(i);
+      assert.doesNotMatch(meetingHUD(session,{team:'studio',boss:'ink'}),/示例<alpha>/);
+    }
+  }
+  assert.deepEqual([...speakers],[12,0,1,2]);
+  assert.equal(session.phase,'leave');
+  const instant=assemble(planMeeting(start,3),review,true);
+  instant.paused=true;
+  assert.ok(advanceMeeting(instant,200));
+  assert.equal(instant.phase,'talk');
+  assert.equal(instant.elapsed,0);
+  assert.equal(instant.count,4);
+  assert.deepEqual([...session.presented],[0,1,2,3,4]);
+  const log={focus:14,panel:'room',page:'minutes',minutes:{morning,review},minuteTab:'morning'};
+  const notes=panelHTML(am,log);
+  assert.match(notes,/data-minute="review"/);
+  assert.match(notes,/data-who="alpha"/);
+  assert.doesNotMatch(notes,/<alpha>/);
+  assert.match(panelHTML(am,{...log,minuteTab:'review'}),/合计亏损 0.30 元/);
   const split=structuredClone(rest);
   split.agents[0].day_settled='';
   assert.equal(snapshot(split).pnl,null);
@@ -141,5 +231,5 @@ const assert=require('node:assert/strict');
   }}};
   const candidates=panelHTML(d,picks);
   assert.ok(candidates.includes('PAST') && !candidates.includes('PUBLIC') && !candidates.includes('DAY'));
-  console.log('office_ui ok · floor routes, views, snapshots, selection, transactions and patrol');
+  console.log('office_ui ok · floor routes, views, snapshots, selection, transactions, patrol and meetings');
 })().catch(e=>{console.error(e);process.exitCode=1});

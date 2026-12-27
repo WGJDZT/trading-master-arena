@@ -1,6 +1,6 @@
 /* 原创低多边形场景，静态家具按可遮挡区域合并网格。 */
 import {MAT,pose} from './office-model.js';
-import {walls,desks,clamp,mix,distance} from './office-floor.js';
+import {walls,desks,clamp,mix,distance,hall,seats,seating} from './office-floor.js';
 import {screens,makeScreens} from './office-displays.js';
 import {modelFor} from './office-styles.js';
 import {staff,chairman,jackets} from './office-people.js';
@@ -170,6 +170,7 @@ function city(g) {
   });
 }
 function floor(g) {
+  meetingFloor(g);
   g.box(0,-.349,-.9,25.49,.681,24.66,dark,.249);
   g.box(0,-.055,-.9,25.22,.11,24.4,'#aaa49b',0,MAT.floor);
   g.plane(0,.005,2.45,4.16,17.66,'#ab7454',W);
@@ -195,11 +196,9 @@ function floor(g) {
   for(const s of both){
     g.plane(s*3.85,.022,-9.82,.041,5.43,brass);
     g.plane(0,.022,-9.82+s*2.695,7.73,.042,brass);
-    g.plane(s*9.72,.009,-9.75,5.62,6.68,s>0?'#39586e':'#ae7956',s>0?MAT.rug:W);
+    if(s>0)g.plane(9.72,.009,-9.75,5.62,6.68,'#39586e',MAT.rug);
   }
-  for(const s of both){
-    g.plane(s*9.54,.014,-9.82,4.9,4.448,s>0?'#203b55':'#8e4e40',MAT.rug);
-  }
+  g.plane(9.54,.014,-9.82,4.9,4.448,'#203b55',MAT.rug);
 }
 
 function railing(g,x,z,w,a,back=false) {
@@ -341,17 +340,85 @@ function trophy(g,x,y,z) {
     g.rod(c,[x+.198*s,y+.689,z],.043,brass,7,M);
   }
 }
+// 会议室与大厅连通。桌边每台平板显示对应工位的屏幕，主位面对入口。
+function boardroom(g){
+  const {x,z}=hall;
+  const length=7.12;
+  g.box(x,.1,-17.85,5.64,.18,.64,walnut,.044,W);
+  g.box(x,2.432,-17.954,5.673,4.86,.42,'#182e3c');
+  for(const s of both){
+    for(let j=0;j<4;j++){
+      g.box(x+s*(2.02+.21*j),2.411,-17.706,.142,4.82,.173,walnut,.011,W);
+    }
+    g.box(x+s*1.873,2.44,-17.69,.033,4.55,.069,warm,0,L);
+    const pos=x+s*2.32;
+    g.box(pos,.563,-17.491,.848,.967,.377,walnut,.038,W);
+    g.box(pos,1.055,-17.489,.884,.041,.399,brass,.013,M);
+    if(s>0)plant(g,pos,1.08,-17.49,.93,cream,true);
+    else{
+      const m=pose(pos,1.08,-17.476);
+      m[0]=m[5]=m[10]=.608;
+      g.local(m,b=>trophy(b,0,0,0));
+    }
+  }
+  wallScreen(g,x,3.43,-17.635,3.42,screens.week,brass);
+  g.box(x,1.276,-17.692,3.601,1.177,.102,'#193246',.04);
+  for(let j=-8;j<=8;j++)g.box(x+j*.201,1.326,-17.622,.021,1.077,.032,bronze,0,M);
+  g.box(x,1.918,-17.615,3.66,.039,.092,warm,0,L);
+  // 双层包边的长桌，内侧双支座给腿部留出活动空间。
+  for(const s of both){
+    g.box(x,.417,z+2.415*s,.63,.792,.472,walnut,.061,W);
+    g.box(x,.116,z+2.415*s,1.124,.116,.778,brass,.045,M);
+  }
+  g.box(x,.824,z,1.993,.118,length,walnut,.055,W);
+  g.box(x,.859,z,2.01,.026,length+.01,brass,.012,M);
+  g.box(x,.891,z,2.024,.055,length+.03,'#9e5d3c',.027,W);
+  g.box(x,.922,z,.55,.019,length-.33,'#153d44',.009,F);
+  for(const k of both) {
+    g.box(x+k*.273,.933,z,.01,.006,length-.35,brass,0,M);
+    g.box(x,.933,z+3.379*k,.548,.006,.013,brass,0,M);
+  }
+  for(const [id,seat] of seats.entries()){
+    const chief=id===12;
+    g.at(seat.x,0,seat.z,seat.angle,b=>{
+      chair(b,0,-.04,chief?leather:'#224758',chief);
+      b.box(0,.924,.681,.764,.014,.491,chief?'#512627':'#182c40',.007,F);
+      b.box(-.17,.934,.64,.314,.012,.24,'#ded2b9',.006);
+      b.rod([-.054,.945,.53],[-.077,.945,.724],.007,brass,6,M);
+      b.cylinder(.264,.937,.555,.068,.068,.022,black,12);
+      b.rod([.264,.944,.555],[.24,1.076,.488],.007,edge,6,M);
+      b.oval(.235,1.082,.481,.016,.018,.021,black,7,5);
+      b.at(.039,1.025,.843,Math.PI,c=>{
+        c.box(0,0,0,.342,.201,.021,black,.009,M);
+        c.sign(0,0,.0115,.309,.174,chief?screens.board:screens.desk(seating[id]));
+      },-.352);
+    });
+  }
+}
+
+function gallery(g){
+  const x=-6.951;
+  g.box(x,2.421,-15.62,.154,4.868,5.11,'#2b4151');
+  g.at(x,0,-15.62,-half,b=>{
+    for(let j=0;j<15;j++)b.box(-2.29+j*.32,2.42,.104,.091,4.84,.14,walnut,0,W);
+    wallScreen(b,0,2.528,.223,3.936,screens.board,bronze);
+    for(const s of both)b.box(0,2.528+s*1.065,.224,3.975,.035,.04,warm,0,L);
+  });
+}
+
+function meetingFloor(g){
+  const {x,z}=hall;
+  g.box(x,-.349,-15.64,5.74,.681,5.107,dark,.17);
+  g.box(x,-.055,-15.64,5.7,.11,5.1,walnut,0,W);
+  g.plane(x,.017,-12.3,5.7,11.79,'#ae7956',W);
+  g.plane(x,.019,z,4.858,9.573,'#173a44',MAT.rug);
+  for(const s of both){
+    g.plane(x+s*2.35,.021,z,.019,9.423,brass,M);
+    g.plane(x,.021,z+s*4.7,4.706,.019,brass,M);
+  }
+}
+
 function wings(g){
-  g.box(-9.726,2.123,-12.44,5.415,4.23,.467,'#323849');
-  wallScreen(g,-9.72,3.122,-12.135,3.997,screens.week,bronze);
-  g.box(-9.723,1.012,-12.112,4.52,.945,.64,wood,0,W);
-  g.box(-9.722,1.49,-12.112,4.635,.087,.81,cream);
-  for(let j=0;j<12;j++)g.box(-11.5+j*.32,1.72,-12.106,.284,.358,.44,jackets[j]);
-  couch(g,-9.66,-11.44,0,'#29756c');
-  table(g,-9.67,-9.74,2.586,.972,walnut);
-  trophy(g,-9.98,.57,-9.762);
-  files(g,-8.774,.565,-9.824,jade);
-  plant(g,-11.778,.019,-11.48,1.683,cream);
   g.box(9.683,2.218,-12.523,5.472,4.41,.556,dark);
   wallScreen(g,9.58,3.332,-12.145,3.548,screens.lab,edge);
   g.box(9.58,1.204,-12.091,4.92,2.38,.398,'#253d52');
@@ -402,7 +469,7 @@ function interrupts(cam,target,x,z,radius) {
   return Math.hypot(x-target.x-s*vx,z-target.z-s*vz)<radius;
 }
 
-export async function scene(engine,pause,team='studio') {
+export async function scene(engine,pause,team='studio',boss='ink') {
   const decoded=Promise.all(['cast','outfits','muse','fashion'].map(async name=>{
     const img=new Image();
     img.src=`/office-${name}.webp`;
@@ -414,9 +481,11 @@ export async function scene(engine,pause,team='studio') {
   engine.build(office);
   const rear=engine.build(backWall);
   const annex=engine.build(wings);
+  const chamber=engine.build(boardroom);
+  const partition=engine.build(gallery);
   const bot=engine.build(robot,staticPart);
   const side=both.map(s=>{
-    const windows=engine.build(b=>railing(b,walls.x*s,-.9,24.4,-s*half));
+    const windows=engine.build(b=>railing(b,walls.x*s,s<0?-3.45:-.9,s<0?29.5:24.4,-s*half));
     const tv=engine.build(g=>marketWall(g,s));
     const frame=engine.build(g=>{
       for(let j=0;j<5;j++)g.box(s*walls.side,2,-12.86+j*1.61,.15,4.01,.107,dark);
@@ -442,9 +511,15 @@ export async function scene(engine,pause,team='studio') {
       wallScreen(b,0,1.233,.196,3.314,screens.wall);
     });
   },staticPart);
-  const glazing=engine.build(g=>railing(g,0,walls.far,25.2,0,true));
+  const glazing=engine.build(g=>railing(g,2.85,walls.far,19.5,0,true));
   const frame=engine.build(entryFrame);
-  const player=chairman(engine);
+  let player=chairman(engine,boss);
+  const chiefs=new Map([[boss,player]]);
+  function changeBoss(key) {
+    if(!chiefs.has(key))chiefs.set(key,chairman(engine,key));
+    player(null,0,null,false);
+    player=chiefs.get(key);
+  }
   const furniture=[];
   engine.build(g=>{
     for(const s of both){
@@ -452,8 +527,8 @@ export async function scene(engine,pause,team='studio') {
       g.shadow(s*9.37,.031,10.2,6.38,2.68,.68);
       g.shadow(s*4.35,.029,-6.4,7.9,1.48,.45);
     }
-    g.shadow(-9.67,.033,-9.8,4.07,2.189);
-    g.shadow(-9.66,.032,-11.37,5.24,2.82);
+    g.shadow(hall.x,.031,hall.z,4.281,9.16,.75);
+    for(const seat of seats)g.shadow(seat.x,.033,seat.z,1.85,1.61,.64);
     g.shadow(0,.03,-10.26,8.61,3.87,.71);
     g.shadow(-5.88,.033,-10.36,3.091,5.1);
     g.shadow(9.58,.437,-10.1,1.74,1.74,.56);
@@ -500,20 +575,28 @@ export async function scene(engine,pause,team='studio') {
   }
   let slide=0;
   function update(cam,state,dt) {
-    const {person,subject,focus,mode,t,work,goal,steps}=state;
-    const map=mode==='map';
+    const {person,subject,mode,t,work,goal,steps}=state;
+    const preview=state.panel==='looks',meeting=state.meeting;
+    const close=meeting?.phase==='talk' && meeting.view==='auto';
+    chamber.featured=!!close;
+    if(close)cam.close=.82;
+    const focus=preview?state.look:state.focus;
+    const map=mode==='map' && !preview && !meeting && focus!==14;
     entryWall.shown=cam.eye[2]<10.57 && !map;
     glazing.shown=cam.eye[2]>-12.91 && !map;
     rear.shown=cam.eye[2]>-12.1;
+    chamber.shown=cam.inFrame(hall.x,1.8,hall.z,6.7);
+    partition.shown=!map && cam.eye[0]< -walls.side;
     annex.shown=bot.shown=cam.eye[2]>-11.91 || map;
-    const inside=person.z<walls.lobby+.45 && Math.abs(person.x)<walls.side;
+    const inside=!meeting && person.z<walls.lobby+.45 && Math.abs(person.x)<walls.side;
     frame.shown=!map && !inside && cam.eye[2]>walls.lobby;
-    const walkingIn=Math.abs(person.x)<2.08 && Math.abs(person.z-walls.lobby)<2.9;
+    const walkingIn=(meeting && meeting.phase!=='talk') || Math.abs(person.x)<2.08 && Math.abs(person.z-walls.lobby)<2.9;
     slide=mix(slide,walkingIn?1:0,1-Math.exp(-10*dt));
     for(const a of side) {
       a.windows.shown=a.s*cam.eye[0]<12.01 && !map;
       a.tv.shown=a.s*cam.eye[0]<11.48;
-      a.frame.shown=a.glass.shown=!map && (cam.eye[0]*a.s-walls.side)*(person.x*a.s-walls.side)>=0;
+      a.frame.shown=a.glass.shown=!map && (meeting?meeting.framing!=='walking':
+        (cam.eye[0]*a.s-walls.side)*(person.x*a.s-walls.side)>=0);
       a.pane.shown=a.window.shown=a.door.shown=frame.shown;
       a.window.model=a.door.model=pose(a.s*(.852+slide*1.707),0,walls.lobby);
     }
@@ -524,13 +607,17 @@ export async function scene(engine,pause,team='studio') {
       const cut=!map && d.i!==focus && d.i!==state.nearDesk && (!cam.inFrame(d.x,1.14,d.z-.32,3.25) ||
         interrupts(cam,subject,d.x,d.z-.32,1.98));
       if (cut) hidden?.add(d.i);
-      table.featured=d.i===focus;
+      table.featured=!preview && d.i===focus;
       if (table.featured) {
         const away=Math.hypot(cam.eye[0]-d.x,cam.eye[2]-d.z+.8);
         cam.close=clamp((3.73-away)*.8,0,1);
       }
-      table.shown=contact.shown=!cut;
-      animate(t,dt,person,d.i===focus,work,cut,state.staff?.[d.i],state.reduced);
+      table.shown=contact.shown=!cut && !(preview && d.i===focus);
+      const actor=state.staff?.[d.i];
+      const point=meeting?.motion[d.i];
+      const away=meeting?!point || !cam.inFrame(point.x,1,point.z,1.44):cut;
+      const passive=preview && d.i===focus || meeting;
+      animate(t,dt,person,d.i===focus,work,away,passive?{role:actor?.role}:actor,state.reduced,point);
     }
     marker.shown=!!goal;
     if (goal) marker.model=pose(goal.x,.07,goal.z,t*.7);
@@ -545,7 +632,14 @@ export async function scene(engine,pause,team='studio') {
       bead.model=pose(mix(a.x,b.x,k),.059,mix(a.z,b.z,k));
       offset+=.51;
     }
-    player(person,t,cam,mode!=='first' && focus==null);
+    if(meeting){
+      const chief=meeting.motion[12];
+      player(chief,t,cam,!!chief && meeting.framing!=='chair',chief?.featured);
+    }else if(preview){
+      // 只在本帧使用展示位置，离开展示时恢复老板在办公室里的坐标和朝向。
+      cam.close=1;
+      player({x:0,z:7,angle:0,stride:0,moving:0},t,cam,focus===12,true);
+    }else player(person,t,cam,mode!=='first' && focus==null);
   }
-  return {update,changeTeam,feed:data=>display.update(data,engine.upload),dispose(){swap++;display.dispose();}};
+  return {update,changeTeam,changeBoss,meeting:m=>display.meeting(m,engine.upload),feed:data=>display.update(data,engine.upload),dispose(){swap++;display.dispose();}};
 }

@@ -1,6 +1,6 @@
 /* 裁剪在每一位角色的关节空间完成。服装图集只存布料与领型，明暗随曲面和室内光线变化。 */
 import {MAT} from './office-model.js';
-import {styles,styleOf,seatOf} from './office-styles.js';
+import {styles,styleOf,seatOf,tileOf} from './office-styles.js';
 import {loft,surface} from './office-surface.js';
 import {skins,petite,skinUV} from './office-faces.js';
 import {clamp} from './office-floor.js';
@@ -13,8 +13,8 @@ const cuffs=['#1d2b47','#f3e7d4','#811b2c','#252539','#c2ccea','#ffddbe',
   '#183934','#3d6358','#693a2c','#d7bfdd','#157578','#3f384a','#f2f5fa',...styles.map(s=>s.cuff)];
 const pants=i=>styleOf(i)?[1,6,7,8,11].includes(seatOf(i))?'#70668d':'#303353':
   [3,7,8,11].includes(i)?'#354256':i===6||i===10?'#5b5148':'#202737';
-export const shoulder=i=>petite(i)?.179:i===6||i===12?.207:.194;
-export const collar=i=>petite(i)?.507:i===6||i===12?.553:.538;
+export const shoulder=i=>petite(i)?.179:i===6||seatOf(i)===12?.207:.194;
+export const collar=i=>petite(i)?.507:i===6||seatOf(i)===12?.553:.538;
 const centers=[160,476,789,1101,164,473,787,1102,163,472,788,1101,164];
 const origins=[0,313,627,940];
 // 从前领中心到肩颈连接处的五个取样点，沿真实领型裁切内圈。
@@ -26,53 +26,38 @@ const neckline=[
 ];
 function uv(i,x,y) {
   if(!styleOf(i))return [(centers[i]+x)/1254,(origins[i>>2]+y)/1254];
-  const id=seatOf(i);
-  const center=[156,157,157,158,159,158,157,157,157,158,158,157][id];
+  const id=tileOf(i);
+  const center=156.75;
   return [(id%4+(center+x)/313.5)/4,((id>>2)+y/313.5)/4];
 }
 
 // 从下颌收至颈部，再逐渐展开至锁骨。最后一圈与实际衣领共用顶点位置。
 function necklineSkin(g,i,rim) {
   const [cx,,,,,chin]=styleOf(i).points;
-  const neck=[[.758,.042,.043,.63],[.687,.043,.044,.67],[.663,.043,.044,.736],
-    [.646,.044,.045,.842],[.636,.045,.046,.899],[0,0,0,.945,.3],[0,0,0,.983,.64],[0,0,0,.939,1]];
+  const build=petite(i)?1.018:1.195;
+  const neck=[[.773,.043,.044,.572],[.706,.043,.043,.648],[.686,.042,.044,.704],
+    [.661,.043,.044,.783],[.652,.044,.045,.814],[0,0,0,.872,.3],[0,0,0,.912,.64],[0,0,0,.857,1]];
   const skin=neck.map(([y,rx,rz,shade,t=0],j)=>rim.map(([ex,ey,ez],k)=>{
     const a=2*k*Math.PI/rim.length,x=Math.sin(a),z=Math.cos(a);
-    const h=t ? .636+t*(ey-.636) : y;
+    const h=t ? .652+t*(ey-.652) : y;
     const side=t**1.87;
-    const px=t?x*.045*(1-side)+ex*side:x*rx;
-    const pz=t?(z*.046+.005)*(1-side)+ez*side:z*rz+.005;
+    const px=t?x*.045*build*(1-side)+ex*side:x*rx*build;
+    const pz=t?(z*.046*build+.005)*(1-side)+ez*side:z*rz*build+.005;
     const clavicle=Math.exp(-(((t-.78+.28*Math.abs(x))/.16)**2))*Math.max(0,z);
     const tendon=Math.exp(-(((Math.abs(x)-(.22+clamp((h-.61)*6,0,.64)))/.16)**2));
     const ao=shade*(1-.038*x*x-.043*tendon+.033*clavicle
       -(.121-.088*x*x)*Math.exp(-(((h-.659)/.018)**2))*Math.max(0,z));
-    return [px,h,pz+clavicle*.0016*(1-t**4),(cx+21*x)/1086,(chin+20+15*j/(neck.length-1))/1448,
+    return [px,h,pz+clavicle*.0016*(1-t**4),(cx+21*x)/1086,(chin+16+11*j/(neck.length-1))/1448,
       null,[ao*1.072,ao*1.031,ao*1.012]];
   }));
   surface(g,skin,skins[i],MAT.portrait);
-  if(seatOf(i)===3){
-    // 吊坠贴在锁骨下方，细链沿着同一圈颈肩截面下垂。
-    let prev;
-    for(let j=-8;j<=8;j++){
-      const k=(rim.length+j)%rim.length,u=6.24-Math.abs(j)*.204;
-      const a=Math.floor(u),t=u-a;
-      const pos=[0,1,2].map(n=>skin[a][k][n]*(1-t)+skin[a+1][k][n]*t);
-      pos[2]+=.0026;
-      if(prev)g.rod(prev,pos,.00088,gold,6,metal);
-      if(!j){
-        g.rod(pos,[0,pos[1]-.004,pos[2]+.006],.0012,gold,7,metal);
-        g.oval(0,pos[1]-.005,pos[2]+.006,.0054,.007,.003,gold,10,8,metal);
-        g.oval(0,pos[1]-.005,pos[2]+.007,.004,.0055,.003,'#5482c8',10,8,metal);
-      }
-      prev=pos;
-    }
-  }
 }
 
 function jacket(g,i) {
   const style=styleOf(i);
   const w=shoulder(i),slim=petite(i),r=slim?.047:.057;
   const waist=slim?.131:.153;
+  const pin=style?[0,0,67,0,51,49,0,148,0,0,0,81,0,45,0,0][tileOf(i)]:0;
   // 颈部和衣领共用连续截面，领口与下颌用柔和阴影过渡。
   const cut=[
     [.622,r*.93,r*.96,.003,32,5,.96],[.621,r+.008,.071,.002,34,6,.95],[.615,r+.018,.079,.001,38,9,.96],
@@ -86,7 +71,11 @@ function jacket(g,i) {
     [-.022,waist+.013,.134,0,93,305],[-.024,.01,.01,0,12,307]
   ];
   if(style){
-    cut.splice(0,3,[.619,.073,.081,.003,48,0,1],[.613,.087,.089,.002,52,9,1]);
+    const rise=slim?-.007:-.009;
+    cut.splice(0,3,[.634+rise,r+.002,r+.004,.004,32,0,1],
+      [.636+rise,r+.006,r+.009,.004,35,2,1],
+      [.628+rise,r+.01,r+.017,.003,38,9,1],
+      [.613+rise*.42,.078,.082,.002,45,18,1]);
   }else{
     // 颈部下缘藏在领口内，越靠近下颌，环境光越弱。
     const neck=[[.757,.88,.87,.48],[.696,.94,.95,.46],[.669,.92,.94,.515],
@@ -106,15 +95,18 @@ function jacket(g,i) {
     const depth=rz*z+dz+(shade?0:.011*x*x*z)+Math.min(0,z)*.005*pleat;
     const rise=y>.618?0:Math.min(1,(.619-y)*55);
     const edge=Math.max(0,Math.min(1,(y-.38)*5.2));
-    const arc=Math.abs(x)*4,lo=Math.min(3,Math.floor(arc)),line=style?.neck||neckline[i];
+    const arc=style?Math.min(4,Math.abs(x)*sw/12):Math.abs(x)*4,lo=Math.min(3,Math.floor(arc)),line=style?.neck||neckline[i];
     const neck=(line[lo]+(arc-lo)*(line[lo+1]-line[lo])-4)*clamp(4*z,0,1);
-    const front=style?v+(6+neck)*Math.max(0,1-v/185)**1.5:
+    const front=style?v+(8+neck+Math.max(0,sw-30)*Math.abs(x)*.27)*Math.max(0,1-v/175)**1.5:
       v+rise*edge*(Math.abs(x)*(v<45?10:6)+4)+neck*Math.max(0,1-v/222)**1.55;
-    const height=style?y-.00049*neck*Math.max(0,1-v/176):y+(.009-.000515*neck)*Math.max(0,1-v/104);
+    const height=style?y-.00066*neck*Math.max(0,1-v/176):y+(.009-.000515*neck)*Math.max(0,1-v/104);
     // 另一组坐标取自袖山的素色面料，沿侧缝过渡，领带、别针和滚边只留在前襟。
-    const [u2,v2]=uv(i,-128-8*x,107+v*.45);
-    const blend=style?clamp((.34-z)*2.83,0,1):clamp((.49-z)*1.9,0,1);
-    return [x*rx,height,depth,...uv(i,x*sw,front),null,[-u2,v2,blend]];
+    const [u2,v2]=style?uv(i,-123-16*Math.sin(1.46*x),111+v*.61):uv(i,-128-8*x,107+v*.45);
+    const blend=style?clamp((.31-z)*2.99,0,1):clamp((.49-z)*1.9,0,1);
+    const shift=style?style.lapel*Math.max(0,1-v/152)*(1-x*x):0;
+    // 胸针、宝石扣和领结在前襟上微微隆起，转身时反光随曲面移动。
+    const relief=pin && z>0 ? .007*Math.exp(-((x*sw/12)**2+((front-pin)/16)**2)):0;
+    return [x*rx,height,depth+relief,...uv(i,x*sw+shift,front),null,[-u2,v2,blend]];
   }));
   if(style)necklineSkin(g,i,rows[0]);
   surface(g,rows,jackets[i],MAT.print);
@@ -124,6 +116,13 @@ function sleeves(g,i,sections,side) {
   // 袖山到袖口沿上臂和前臂各自的纵轴裁剪，保留原衣料的织纹。
   const rows=sections.map(([y,rx,rz,v])=>Array.from({length:16},(_,j)=>{
     const a=j*Math.PI/8,x=Math.sin(a),z=Math.cos(a);
+    if(styleOf(i)){
+      // 袖山向前襟取色，往下转入袖面。以身体朝向确定内外侧，避免左右袖反向。
+      const top=clamp((107-v)/51,0,1);
+      const u=side*(133-13*top)+x*(16+7*top);
+      const sample=100+(v-56)*.74-34*top;
+      return [rx*x,y,rz*z,...uv(i,u,sample)];
+    }
     const width=v<105?130:134;
     return [rx*x,y,rz*z,...uv(i,side*(width+8*x),106+(v-56)*.76)];
   }));

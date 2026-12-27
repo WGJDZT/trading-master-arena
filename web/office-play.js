@@ -1,4 +1,4 @@
-import {clamp,distance,entry,free,mix,places,route,shortAngle,step,walls} from './office-floor.js';
+import {alongTrack,clamp,distance,entry,free,hall,mix,places,route,shortAngle,step,walls} from './office-floor.js';
 import {camera} from './office-model.js';
 
 export function character() {
@@ -57,9 +57,102 @@ export function advance(s,dt,dx,dz,fast=false) {
   return arrival;
 }
 
+// 时间轴只随可见的游戏帧推进。暂停、切到后台和关闭场景均不改变实际巡查状态。
+export function assemble(plan,agenda,instant=false) {
+  return {plan,agenda,instant,index:0,elapsed:0,clock:0,paused:false,view:'auto',
+    phase:instant?'talk':'enter',motion:[],presented:new Set(),count:0,framing:'',remaining:0};
+}
+
+export function durationOf(item){
+  return Math.min(16,Math.max(6.2,item.line.length*.201+1.25));
+}
+
+export function advanceMeeting(meeting,dt,reading=false){
+  const m=meeting,{plan,agenda}=m;
+  if(!m.paused){m.clock+=dt;m.elapsed+=dt;}
+  if(m.phase==='enter' && m.elapsed>=plan.duration){
+    m.phase='talk';m.elapsed=0;
+  }
+  if(m.phase==='talk'){
+    const length=durationOf(agenda.items[m.index]);
+    if(m.elapsed>=length && (!reading || m.elapsed>=length+14) && !m.paused){
+      if(m.index+1<agenda.items.length)m.index++;
+      else m.phase='leave';
+      m.elapsed=0;
+    }
+  }
+  if(m.phase==='leave' && (m.instant || m.elapsed>=plan.duration))return false;
+  const speech=m.phase==='talk',leave=m.phase==='leave';
+  const at=speech?plan.duration:leave?plan.duration-m.elapsed:m.elapsed;
+  const item=agenda.items[m.index];
+  if(speech)m.presented.add(m.index);
+  const target=plan.tracks[item.i].seat;
+  m.remaining=speech?Math.max(0,durationOf(item)-m.elapsed):plan.duration-m.elapsed;
+  m.count=0;
+  for(const p of plan.tracks){
+    if(!p)continue;
+    const pose=alongTrack(p,at,leave),active=speech && p.i===item.i;
+    if(leave?pose.home:pose.arrived)m.count++;
+    const toward=Math.atan2(target.x-pose.x,target.z-pose.z);
+    const look=!speech?0:active?p.seat.side*.151:clamp(shortAngle(toward-pose.angle),-.98,.98);
+    // 发言切换时听众依次转头。暂停或减少动效时不再积累旋转。
+    const prior=m.motion[p.i]?.look;
+    const blend=m.reduced || prior==null || active?1:m.paused?0:1-Math.exp(-dt*(5+p.i%4));
+    pose.look=prior==null?look:prior+(look-prior)*blend;
+    pose.clock=m.clock;pose.talk=active?m.elapsed:-1;
+    pose.remaining=m.remaining;
+    pose.mood=active?Math.sign(item.value||0):0;
+    pose.reduced=m.reduced;
+    pose.featured=active && m.view==='auto';
+    m.motion[p.i]=pose;
+  }
+  return true;
+}
+
+// 镜头切换时直接切到桌边，避免从列席者的头部穿过。
+function conferenceView(s,w,h){
+  const m=s.meeting,ratio=w/h,speech=m.phase==='talk';
+  const time=m.phase==='leave'?m.plan.duration-m.elapsed:m.elapsed;
+  const speaker=m.agenda.items[m.index].i;
+  const shot=speech && m.view==='auto'?'speaker'+speaker:
+    m.view==='chair' && speech?'chair':m.view==='auto' && !speech && time<m.plan.duration*.42?'walking':'wide';
+  if(shot!==m.framing){s.currentCam=null;m.framing=shot;}
+  const lift=clamp(.114+(600-h)*.00026,.086,.215);
+  if(shot==='walking'){
+    return {x:-3.99,y:1.24,z:-3.27,yaw:-2.235,pitch:.448,length:9.31,
+      fov:clamp(.914/Math.sqrt(ratio),.86,1.34),shift:0,lift:.086};
+  }
+  if(shot==='chair'){
+    return {x:hall.x,y:1.51,z:hall.head-.14,yaw:Math.PI,pitch:.116,
+      length:.02,fov:clamp(1.46/Math.sqrt(ratio),1.34,1.855),shift:0,lift};
+  }
+  if(shot==='wide'){
+    const fov=clamp(1.033/Math.sqrt(ratio),.917,1.384);
+    return {x:hall.x,y:1.129,z:hall.z-.339,yaw:0,pitch:.352,
+      length:Math.max(9.13,3.59+2.063/(ratio*Math.tan(fov/2))),fov,shift:0,lift:ratio>1?.042:lift};
+  }
+  const p=m.motion[speaker];
+  return {x:p.x-.052*Math.sign(p.x-hall.x),y:speaker===12?1.406:1.331,z:p.z+.02,
+    yaw:p.angle+.254*Math.sign(p.x-hall.x),pitch:.069,length:speaker===12?1.658:1.467,
+    fov:clamp(.605/Math.sqrt(ratio),.61,.904),shift:0,lift};
+}
+
 function frame(s,w,h,panel) {
+  if(s.meeting)return conferenceView(s,w,h);
   const {person:p,mode,focus}=s;
   const small=w<760, ratio=w/h;
+  if(s.panel==='looks'){
+    const d=places[s.look],boss=s.look===12;
+    const side=panel.width<w*.81;
+    const shift=side?-Math.min(.59,(panel.width+16)/w):0;
+    const lift=side?-.035:clamp((panel.height-64)/h,0,.57);
+    const usable=side?h-95:h-panel.height-70;
+    const need=Math.max(1,.72*h/(side?w-panel.width:w),.777*h/Math.max(.21*h,usable));
+    const {yaw,pitch,zoom}=s.preview;
+    return {x:boss?0:d.x+.407*d.side,y:(boss?1.768:1.384)-.21*Math.max(0,zoom-1),
+      z:boss?7.04:d.z-.81,yaw:(boss?0:.185*d.side)+yaw,pitch,
+      length:1.054*need*zoom,fov:.647,shift,lift};
+  }
   if (focus!=null) {
     const d=places[focus], side=panel.width<w*.81;
     const shift=side ? -Math.min(.58,panel.width/w) : 0;
@@ -74,12 +167,14 @@ function frame(s,w,h,panel) {
     }
     if (seat) return {x:d.x+.375*d.side,y:1.302,z:d.z-.738,yaw:.184*d.side,
       pitch:.119,length:1.52*need,fov:.696,shift,lift};
+    if (d.i===14) return {x:hall.x,y:1.339,z:hall.z-.07,yaw:.012,pitch:.278,
+      length:6.53*need,fov:.918,shift,lift};
     if (d.i===12) return {x:0,y:2.246,z:-10.95,yaw:0,pitch:.103,length:7.23*need,fov:.951,shift,lift};
     return {x:d.x,y:1.893,z:d.z-.686,yaw:d.i===13?-.106:.076,pitch:.142,
       length:5.78*need,fov:.899,shift,lift};
   }
   if (mode==='map') {
-    return {x:0,y:.1,z:-.32,yaw:0,pitch:1.157,length:Math.max(35.9,39.1/ratio),fov:.88,shift:0,lift:-.026};
+    return {x:0,y:.1,z:-2.39,yaw:0,pitch:1.157,length:Math.max(39.7,39.1/ratio),fov:.88,shift:0,lift:-.026};
   }
   if (mode==='first') {
     if (s.seated) return {x:0,y:1.947,z:-11.46,yaw:s.yaw-.104-clamp(1.18-ratio,0,.88)*.425,
@@ -154,6 +249,9 @@ export function pick(cam,x,y,hidden) {
       test(12,[-1.45,1.08,-10.14,-.09,2.012,-9.71]);
       test(12,[-4.9,0,-12.97,4.9,5.25,-12.19]);
       test(12,[-1.97,3.47,walls.lobby-.25,1.97,4.31,walls.lobby+.25]);
+    } else if(p.i===14) {
+      test(14,[hall.x-1.85,0,-16.98,hall.x+1.85,1.96,-8.95]);
+      test(14,[hall.x-2.78,0,hall.far,hall.x+2.78,4.79,-17.41]);
     } else test(p.i,[p.x-2.49,0,-12.95,p.x+2.49,4.32,-9.13]);
   }
   return index;

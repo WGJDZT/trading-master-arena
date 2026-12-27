@@ -173,6 +173,12 @@ export function conversation(s,root,toast) {
     }
     return active || checking || !!id && !blocked && !focused && ts-arrival<300;
   }
-  return {layout,step,begin,stop,dismiss,available:speaker.available,
+  function meeting(item){
+    speaker.stop();
+    if(s.voice==='local' && speaker.available(item.id)){
+      speaker.speak({id:item.id,line:item.line,until:0},persona(item.id));
+    }
+  }
+  return {layout,step,begin,stop,dismiss,meeting,speaking:speaker.busy,available:speaker.available,
     reading:()=>speaker.busy() && s.brief?.until>performance.now()};
 }

@@ -93,3 +93,29 @@ export function changes(before,after) {
       f.id>prior.a.fill_seq && f.id<=current.a.fill_seq && after.o.now-f.ts>=0 && after.o.now-f.ts<=60;
   });
 }
+
+// 日程以服务端的中国交易日和时钟为准。早会只在开盘前补开，盘后只补当天的会。
+// 记录仅含日期和会议类型，交易快照、发言和金额均不写入浏览器存储。
+export const meetingHours={
+  morning:['09:10','09:00','09:20'],review:['15:05','15:15','15:30']
+};
+export function meetingDue(data,at,settings,held){
+  if(settings.host!=='on' || data?.sys.is_trading_day!==true || !data.rows.length)return '';
+  const stamp=china(at);
+  if(!stamp || stamp.slice(0,10)!==data.today)return '';
+  const time=stamp.slice(11,16),day=held?.day===data.today?held:{};
+  if(!day.morning && time>=settings.morning && time<'09:30')return 'morning';
+  // 不把下午三点前的累计值当作收盘快照。
+  if(!day.review && time>=settings.review && china(data.o.now).slice(11,16)>='15:00')return 'review';
+  return '';
+}
+
+// 休市或盘中手动复盘时选择最近有收盘笔记的一天，缺卷的账户不向前借用另一日的结果。
+export function meetingDate(data) {
+  if(data.sys.is_trading_day===true && china(data.o.now).slice(11,16)>='15:00')return data.today;
+  let last='';
+  for(const r of data.rows)for(const n of r.a.reviews||[]){
+    if(/^\d{4}-\d\d-\d\d$/.test(n.day) && n.day<data.today && n.day>last)last=n.day;
+  }
+  return last;
+}

@@ -1,5 +1,5 @@
 /* 表演参数只影响人物与台词。交易引擎不读取这些数据。 */
-import {cash,china,percent,price,valid} from './office-data.js';
+import {cash,china,meetingDate,percent,price,valid} from './office-data.js';
 
 const role=(trait,signature,tempo,energy,hello,buy,sell,win,loss)=>
   ({trait,signature,tempo,energy,hello,buy,sell,win,loss});
@@ -94,4 +94,67 @@ export function updateActors(previous,data,old,fresh,ts) {
     actors.set(id,{id,role:persona(id),mood,cue,lastMood});
   }
   return actors;
+}
+
+// 开场时从同一份总览生成整场发言，不轮询个人明细。场内进度与交易心跳相互独立。
+function morningLine(r) {
+  const {a,holdings,weight}=r;
+  if(r.issue)return '有运行异常待核查，请查看我的运行档案。';
+  if(!r.ok || !Number.isInteger(a.positions))return '我的账户快照尚未核对，暂不报告仓位。';
+  const pct=valid(weight)?'，仓位 '+percent(weight,1):'';
+  const pos=a.positions?'持有 '+a.positions+' 只'+pct:'目前空仓';
+  const big=holdings?.length && holdings.every(p=>valid(p.value))?
+    holdings.reduce((largest,p)=>p.value>largest.value?p:largest):null;
+  const what=big?.name?'最大持仓是'+big.name+'。':'可用资金 '+cash(a.cash)+' 元。';
+  return persona(r.id).hello+pos+'。'+what;
+}
+
+function reviewLine(r,day,today) {
+  const note=r.a.reviews?.find(n=>n.day===day);
+  const closing=day===today && !valid(note?.day_pnl) && r.ok && valid(r.day);
+  const value=closing?r.day:note?.day_pnl;
+  const missing='收盘笔记待核对。';
+  let line=!valid(value)?missing:(closing?'盘后快照显示':'')+moneyLine(value)+'。';
+  if(closing)line+=missing;
+  else if(note){
+    if(Number.isInteger(note.day_fills))line+=note.day_fills?'成交 '+note.day_fills+' 笔。':'当日没有成交。';
+    if(note.day_closed>0 && Number.isInteger(note.day_wins) && note.day_wins>=0 && note.day_wins<=note.day_closed){
+      line+='完整平仓 '+note.day_closed+' 轮，盈利 '+note.day_wins+' 轮。';
+    }else if(note.day_closed===0 && note.day_fills>0)line+='还没有完整平仓。';
+  }
+  if(r.issue)line+='另有当前运行异常，请核查。';
+  return {line,value};
+}
+
+export function meetingAgenda(data,kind){
+  if(!data?.rows.length || !['morning','review'].includes(kind))return null;
+  const am=kind==='morning',rows=data.rows.slice(0,12);
+  const stamp=china(data.o.now),day=am?data.today:meetingDate(data);
+  if(!day)return null;
+  const title=am?'交易早会':'收盘复盘会';
+  const date=am?stamp.slice(0,16)+' 快照':day+' 复盘';
+  const boss={i:12,name:'老板',id:'boss'};
+  const issues=rows.filter(r=>r.issue).length;
+  const lines=rows.map(r=>{
+    const detail=am?{line:morningLine(r),value:null}:reviewLine(r,day,data.today);
+    return {i:r.i,id:r.id,name:r.name,tag:persona(r.id).trait,...detail};
+  });
+  let opening,closing;
+  if(am){
+    const complete=rows.every(r=>r.ok && Number.isInteger(r.a.positions));
+    const empty=rows.filter(r=>r.a.positions===0).length;
+    opening='早会开始。请各位按工号汇报选股重点和现有持仓。';
+    closing=complete?'目前 '+(rows.length-empty)+' 位持有仓位，'+empty+' 位空仓。':'部分账户仓位待核对。';
+  }else{
+    opening='现在复盘 '+day.slice(5).replace('-',' 月 ')+' 日。请依次汇报当天盈亏和成交情况。';
+    const confirmed=lines.filter(r=>valid(r.value));
+    const gain=confirmed.filter(r=>r.value>0).length,loss=confirmed.filter(r=>r.value<0).length;
+    const total=confirmed.reduce((t,r)=>t+r.value,0);
+    closing=confirmed.length===rows.length?'合计'+moneyLine(total)+'。':
+      (rows.length-confirmed.length)+' 位盈亏待核对，暂不合计。';
+    if(confirmed.length)closing+=gain+' 位盈利，'+loss+' 位亏损，'+(confirmed.length-loss-gain)+' 位持平。';
+  }
+  if(issues)closing+='请关注 '+issues+' 位员工的运行异常。';
+  const items=[{...boss,tag:'开场',line:opening},...lines,{...boss,tag:'总结',line:closing+'散会。'}];
+  return {kind,title,date,day,items};
 }

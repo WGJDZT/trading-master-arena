@@ -1,16 +1,20 @@
-import {esc,china,snapshot,changes,patrolOrder} from './office-data.js';
-import {shell,panelHTML,totals,flash,hintHTML,icon} from './office-ui.js';
-import {places,nearest,room,clamp,distance,shortAngle} from './office-floor.js';
-import {character,advance,arrive,cancelPath,startPath,view,pick,ground} from './office-play.js';
+import {esc,china,snapshot,changes,patrolOrder,meetingHours,meetingDue} from './office-data.js';
+import {shell,panelHTML,totals,flash,hintHTML,icon,meetingHUD} from './office-ui.js';
+import {places,nearest,room,clamp,distance,shortAngle,planMeeting} from './office-floor.js';
+import {character,advance,arrive,cancelPath,startPath,view,pick,ground,assemble,advanceMeeting} from './office-play.js';
 import {pins,mapPaint,miniPick} from './office-map.js';
 import {renderer} from './office-render.js';
 import {scene} from './office-art.js';
-import {updateActors,tradeCue} from './office-personality.js';
+import {updateActors,tradeCue,meetingAgenda} from './office-personality.js';
 import {conversation} from './office-speech.js';
 
+import {bosses} from './office-styles.js';
+
+const front=()=>({yaw:0,pitch:.047,zoom:1});
 const allowed={
+  host:['off','on'],...meetingHours,
   light:['auto','day','night'], quality:['auto','high','low'], tags:['name','day','off'], motion:['walk','instant'],
-  voice:['off','local'],team:['studio','mixed']
+  voice:['off','local'],team:['studio','mixed'],boss:bosses.map(([key])=>key)
 };
 const readPref=key=>{try{return JSON.parse(localStorage.getItem('office.'+key));}catch{return null;}};
 function savePref(key,value) {
@@ -18,10 +22,11 @@ function savePref(key,value) {
 }
 function initialState() {
   const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const s={person:character(),panel:'',focus:null,page:'',detail:null,error:false,seen:new Set(),wide:false,
+  const s={person:character(),look:12,preview:front(),panel:'',focus:null,page:'',detail:null,error:false,seen:new Set(),wide:false,
     mode:'third',zoom:12.68,pitch:.47,yaw:0,t:0,order:'day',keys:new Set(),hiddenDesks:new Set(),reduced,
     stick:{x:0,y:0},started:false,previous:false,photo:false,flat:false,dragging:false,work:false,
     stars:new Set(),deals:new Map(),actors:new Map(),staff:[],auto:null,seated:false};
+  s.held=readPref('held');
   const stars=readPref('stars');
   if(Array.isArray(stars))s.stars=new Set(stars);
   for(const [key,items] of Object.entries(allowed)) {
@@ -46,7 +51,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
   let d,connection,engine,art,cam,ready=false,dead=false,layout=true,paused=false;
   let generation=0,frameJob=0,delayJob=0,lastFrame=0,lastActivity=performance.now();
   let width=0,height=0,rect={},panelRect={},flatRect={},miniAt=0,night=0,perf=1;
-  let sampleMs=0,samples=0,stable=0,moving=false,lastMap='';
+  let sessionPerf=1,sampleMs=0,samples=0,stable=0,moving=false,lastMap='';
   let navTarget=target,seenDay='',hintKey='',toastTimer,feedTimer,focusedTrade;
   let controller,detailTag='',detailAt=0,detailKey='',lastPanel='',lastStats='',lastFeed='',first=true;
   let rafResize, delayedRead;
@@ -68,7 +73,9 @@ export function mount(root,{target,memory,readJson,refresh}) {
   function progress(){
     const n=d?.rows.length||0;
     $('#ofCount').textContent=s.seen.size+'/'+(n||'—');
-    $('#ofTour span').textContent=s.auto?'停止巡场':n && s.seen.size===n?'再巡一轮':'自动巡场';
+    const label=$('#ofTour span');
+    label.textContent=s.auto?'停止巡场':n && s.seen.size===n?'再巡一轮':'自动巡场';
+    label.dataset.short=s.auto?'停止':'巡查';
   }
   function visitProgress(){
     const r=s.focus!=null && d?.rows[s.focus];
@@ -80,6 +87,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
   function renderPanel(reset=false) {
     panel.hidden=!s.panel;
     root.classList.toggle('of-inspect',!!s.panel);
+    root.classList.toggle('of-looks',s.panel==='looks');
     root.classList.toggle('of-wide',s.wide);
     panel.classList.toggle('of-team',s.focus===12 && s.page==='team');
     if (!s.panel) {panel.innerHTML='';lastPanel='';layout=true;return;}
@@ -149,6 +157,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
     pad.hidden=true;canvas.style.cursor='';
   }
   function closePanel() {
+    if(s.panel==='looks'){s.currentCam=null;stopInput();}
     speech.stop();
     cancelDetail();
     s.wide=false;s.focus=null;s.panel='';s.page='';s.reviewDay='';s.previous=false;
@@ -157,10 +166,12 @@ export function mount(root,{target,memory,readJson,refresh}) {
   function panelAt(type,i=null) {
     stopInput();cancelPath(s);cancelDetail();
     if(type==='settings')speech.available();
+    if(type==='looks' || s.panel==='looks'){s.currentCam=null;speech.stop();}
     s.focus=i;s.panel=type;s.previous=false;s.wide=false;
+    if(i===14)$('#ofToast').hidden=true;
     s.page=i===12?'team':i!=null && i<12 ? 'summary':'';
     s.order=type==='directory'?'i':'day';
-    if (i!=null) {
+    if (i!=null && i!==14) {
       s.mode=s.mode==='map'?'third':s.mode;s.person.angle=Math.PI;
       s.started=true;
       if(s.auto)s.auto.left=8;
@@ -239,17 +250,18 @@ export function mount(root,{target,memory,readJson,refresh}) {
     speech.layout(width,height,panelRect);
     if (s.flat) flatRect=flatCanvas.getBoundingClientRect();
     // 特写只有近处的人物和桌面需要高清细节。走动、全景及节能模式使用原来的像素预算。
-    const close=!s.flat && !s.deskWide && !s.wide && s.focus!=null && s.focus<12;
+    const close=!s.flat && (s.panel==='looks' || s.meeting?.phase==='talk' && s.meeting.view==='auto' || !s.deskWide && !s.wide && s.focus!=null && s.focus<12);
     const pixels=s.quality==='high'?4100000:s.quality==='low'?850000:close?3150000:2073600;
     const dpr=(window.devicePixelRatio||1)*(s.quality==='high'?(close?1.65:1.25):close && s.quality==='auto'?1.42:1);
-    const scale=Math.min(dpr,Math.sqrt(pixels/(width*height)))*perf;
+    const scale=Math.min(dpr,Math.sqrt(pixels/(width*height)))*(s.meeting?sessionPerf:perf);
     const w=Math.max(2,Math.round(width*scale)),h=Math.max(2,Math.round(height*scale));
     if (canvas.width!==w || canvas.height!==h) {canvas.width=w;canvas.height=h;}
     layout=false;
   }
   function labels(ts=performance.now()) {
-    const map=s.mode==='map';
-    const near=s.panel||map||s.flat ? null : nearest(s.person);
+    const map=s.mode==='map' && s.focus!==14;
+    // 经过其他工位时保留同一个到达按钮，避免按下到松开之间按钮被替换。
+    const near=s.panel||map||s.flat||s.goal ? null : nearest(s.person);
     const name=label(s.goal?places[s.destination]:near);
     const employee=!s.goal && near?.i<12 && d?.rows[near.i];
     const row=s.focus!=null?d?.rows[s.focus]:employee;
@@ -305,9 +317,15 @@ export function mount(root,{target,memory,readJson,refresh}) {
       sampleMs+=elapsed;samples++;
       if (sampleMs>=950) {
         const mean=sampleMs/samples;
-        stable=mean<18.5 ? stable+1 : 0;
-        const next=mean>26 ? Math.max(.64,perf-.12) : stable>=6 ? Math.min(1,perf+.06) : perf;
-        if(next!==perf) {perf=next;layout=true;stable=0;}
+        // 会场主动限至约 30 帧，不让 33 毫秒的正常帧间隔反过来压低人物清晰度。
+        const meeting=!!s.meeting,previous=meeting?sessionPerf:perf;
+        stable=mean<(meeting?36:18.5) ? stable+1 : 0;
+        const next=mean>(meeting?45:26)?Math.max(.64,previous-.12):
+          stable>=6?Math.min(1,previous+.06):previous;
+        if(next!==previous){
+          if(meeting)sessionPerf=next;else perf=next;
+          layout=true;stable=0;
+        }
         sampleMs=samples=0;
       }
     }
@@ -318,19 +336,20 @@ export function mount(root,{target,memory,readJson,refresh}) {
     if(dead || paused || document.hidden || !ready) return;
     if(activeDialog()) {speech.stop();stopInput();lastFrame=0;return;}
     const elapsed=lastFrame?ts-lastFrame:16;
-    if(lastFrame && elapsed<(s.quality==='low'?30:12)) {schedule(0);return;}
+    if(lastFrame && elapsed<(s.quality==='low'||s.meeting?30:12)) {schedule(0);return;}
     const dt=clamp(elapsed/1000,.001,.073);
     lastFrame=ts;
     if(layout) area();
     const has=k=>Number(s.keys.has(k));
     const dx=has('d')+has('arrowright')-has('a')-has('arrowleft')+s.stick.x;
     const dz=has('s')+has('arrowdown')-has('w')-has('arrowup')+s.stick.y;
-    const reached=advance(s,dt,dx,dz,has('shift'));
+    if(s.meeting)directMeeting(Math.min(elapsed/1000,.14));
+    const reached=s.meeting?null:advance(s,dt,dx,dz,has('shift'));
     if(reached!=null) {inspect(reached);area();}
     const person=s.person;
-    const roomName=s.mode==='map'?'楼层全景':room(person);
+    const roomName=s.meeting || s.focus===14?'交易会议室':s.mode==='map'?'楼层全景':room(person);
     if ($('#ofRoom').textContent!==roomName) $('#ofRoom').textContent=roomName;
-    const active=dx || dz || s.goal || s.dragging || person.moving>.03;
+    const active=s.meeting?!s.meeting.paused:dx || dz || s.goal || s.dragging || person.moving>.03;
     if(active)lastActivity=ts;
     const idle=ts-lastActivity;
     if (!s.reduced || active) s.t+=Math.min(elapsed/1000,.15);
@@ -338,7 +357,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
     const dark=s.light==='night'||(s.light==='auto' && (h<7||h>=18));
     const to=dark?1:0;
     night=s.reduced||!cam ? to : night+(to-night)*(1-Math.exp(-dt*4));
-    const acting=labels(ts);
+    const acting=s.meeting?false:labels(ts);
     if(s.listening) {
       const a=places[s.nearDesk];
       const face=Math.atan2(a.x+.407*a.side-person.x,a.z-.846-person.z);
@@ -349,13 +368,14 @@ export function mount(root,{target,memory,readJson,refresh}) {
       art.update(cam,s,dt);
       engine.paint(cam,night,s.quality==='low');
     }
-    if ((s.flat || !s.panel && !s.photo && s.mode!=='map') && ts-miniAt>=60) {
+    if (!s.meeting && (s.flat || !s.panel && !s.photo && s.mode!=='map') && ts-miniAt>=60) {
       const k=[s.flat,person.x,person.z,s.flat?person.angle:s.yaw,s.destination,s.seen.size,s.goal?.x,s.goal?.z].join('|');
       if (k!==lastMap) {mapPaint(s.flat?flatCanvas:mini,s,d,s.flat);lastMap=k;}
       miniAt=ts;
     }
-    paintPins(s,d,cam,width,height,flatRect);
+    if(!s.meeting)paintPins(s,d,cam,width,height,flatRect);
     sample(elapsed,!!active || s.changing);
+    if(s.meeting && !s.changing && s.meeting.paused)return;
     if (!active && !acting && !s.changing && Math.abs(to-night)<.012 && (s.reduced||s.flat||s.wide||idle>60000))return;
     // 移动时直接跟随屏幕刷新。只有静止时才让定时器接管，避免两套时钟交替抢帧。
     const busy=active||s.changing||Math.abs(to-night)>.02||idle<1250||acting&&!s.reduced&&!s.flat&&!s.wide;
@@ -384,6 +404,8 @@ export function mount(root,{target,memory,readJson,refresh}) {
   }
   function flatMode(error) {
     generation++;halt();release();s.flat=ready=true;
+    if(s.meeting)finishMeeting(false);
+    if(s.panel==='looks')closePanel();
     canvas.hidden=true;flat.hidden=false;$('#ofLoader').hidden=true;
     root.classList.add('of-plan-mode');
     s.changing=false;labels();shortcuts();banner();visitProgress();layout=true;wake();
@@ -399,7 +421,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
       };
       await pause();
       engine=renderer(canvas,s.quality);
-      const created=await scene(engine,pause,s.team);
+      const created=await scene(engine,pause,s.team,s.boss);
       if(dead || current!==generation) {created.dispose();return;}
       art=created;art.feed(d);
       s.flat=false;flat.hidden=true;canvas.hidden=false;
@@ -443,6 +465,145 @@ export function mount(root,{target,memory,readJson,refresh}) {
     }
     s.started=true;shortcuts();wake();
   }
+  const conference=$('#ofConference');
+  const hostButton=$('.of-dock [data-act="hall"]');
+  function showHost(){
+    hostButton.setAttribute('aria-pressed',String(s.host==='on'));
+    hostButton.title=s.host==='on'?'已托管 · '+s.morning+' 早会 / '+s.review+' 复盘':'会议安排与托管';
+  }
+  showHost();
+  function finishMeeting(complete=false){
+    if(!s.meeting)return;
+    const {agenda}=s.meeting;
+    if(complete){
+      // 两类会议各保留最近一份，发言和金额只放在当前页面内存中。
+      const items=agenda.items.map((item,index)=>({...item,presented:s.meeting.presented.has(index)}));
+      (s.minutes??={})[agenda.kind]={...agenda,items};
+      s.minuteTab=agenda.kind;
+    }
+    s.meeting=null;stable=sampleMs=samples=0;
+    s.currentCam=null;
+    speech.stop(true);
+    art?.meeting(null);
+    stopInput();
+    conference.hidden=true;
+    conference.innerHTML='';
+    root.classList.remove('of-meeting');
+    layout=true;hintKey='';lastMap='';shortcuts();
+    if(complete)toast('已散会，纪要已放入会议室');
+    wake();
+  }
+
+  function directMeeting(dt){
+    const m=s.meeting;
+    if(!m)return;
+    if(!advanceMeeting(m,dt,speech.speaking())){
+      finishMeeting(true);return;
+    }
+    const close=m.phase==='talk' && m.view==='auto';
+    if(m.close!==close){m.close=close;layout=true;stable=sampleMs=samples=0;}
+    const key=m.phase+'-'+m.index;
+    if(m.slide!==key){
+      m.slide=key;
+      art.meeting(m);
+      speech.stop(true);
+      if(m.phase==='talk' && !m.paused)speech.meeting(m.agenda.items[m.index]);
+    }
+    // 整段发言只更新一次字幕和室内大屏。其余各帧只动骨架。
+    const ui=[key,m.paused,m.view,m.count].join('|');
+    if(m.ui!==ui){
+      m.ui=ui;
+      const old=conference.contains(document.activeElement)?document.activeElement.dataset:null;
+      conference.innerHTML=meetingHUD(m,s);
+      if(old){
+        const match=[...conference.querySelectorAll('button')].find(b=>
+          old.act?b.dataset.act===old.act:b.dataset.view===old.view);
+        match?.focus({preventScroll:true});
+      }
+    }
+  }
+
+  function convene(kind){
+    if(!d || !art || s.meeting || !ready || s.flat || connection?.offline || connection?.syncing){
+      toast('等待 3D 公司和交易快照就绪');return;
+    }
+    const agenda=meetingAgenda(d,kind);
+    if(!agenda){toast('暂无可核对的会议数据');return;}
+    const plan=planMeeting(s.person,agenda.items.length-2);
+    if(!plan){toast('请先回到大厅入口再开会');return;}
+    const held=readPref('held')||s.held;
+    if(meetingDue(d,now(),{...s,host:'on'},null)===kind){
+      s.held={day:d.today,morning:kind==='morning'||held?.day===d.today&&!!held.morning,
+        review:kind==='review'||held?.day===d.today&&!!held.review};
+      savePref('held',s.held);
+    }
+    endTour();stopInput();cancelPath(s);closePanel();speech.stop(true);
+    sessionPerf=1;
+    s.meeting=assemble(plan,agenda,s.reduced || s.motion==='instant');
+    s.meeting.reduced=s.reduced;
+    root.classList.add('of-meeting');
+    conference.hidden=false;
+    s.currentCam=null;s.nearDesk=null;s.listening=false;
+    directMeeting(0);wake();
+  }
+
+  function meetingAction(name,view){
+    const m=s.meeting;
+    if(!m)return;
+    if(view && ['auto','wide','chair'].includes(view))m.view=view;
+    else if(name==='hold'){
+      m.paused=!m.paused;
+      if(m.paused)speech.stop();
+      else if(m.phase==='talk' && s.voice==='local' && speech.available(m.agenda.items[m.index].id)){
+        m.elapsed=0;
+        speech.meeting(m.agenda.items[m.index]);
+      }
+    }else if(name==='dismiss' || name==='later' || name==='earlier'){
+      if(m.phase==='leave' || m.phase==='enter' && name==='dismiss'){
+        finishMeeting(m.phase==='leave');return;
+      }
+      if(m.phase==='enter')m.phase='talk';
+      else if(name==='dismiss' || name==='later' && m.index===m.agenda.items.length-1){
+        m.phase='leave';m.view='auto';m.paused=false;
+      }else m.index=clamp(m.index+(name==='earlier'?-1:1),0,m.agenda.items.length-1);
+      m.elapsed=0;
+    }
+    directMeeting(0);wake();
+  }
+
+  // 多窗口在同一时刻只由一个可见页面发起。开会不抢占键盘操作、巡场或正在阅读的面板。
+  function due(){
+    if(dead || paused || !ready || s.host!=='on' || s.flat || !art || !d || s.meeting ||
+       s.auto || s.photo || s.panel || s.goal || s.pendingTeam || s.keys.size || pointers.size ||
+       connection?.offline || connection?.syncing || document.hidden || activeDialog() ||
+       performance.now()-lastActivity<2500)return '';
+    return meetingDue(d,now(),s,s.held);
+  }
+  let acquiring=false;
+  function autoMeet(){
+    if(acquiring || !due())return;
+    const run=()=>{
+      s.held=readPref('held')||s.held;
+      const kind=due();
+      if(kind)convene(kind);
+    };
+    if(!navigator.locks?.request){run();return;}
+    acquiring=true;
+    navigator.locks.request('office.meet',{ifAvailable:true},lock=>{if(lock)run();})
+      .catch(()=>{if(!dead)run();}).finally(()=>{acquiring=false;});
+  }
+  on(window,'storage',e=>{
+    if(e.key==='office.held')s.held=readPref('held');
+    for(const k of ['host','morning','review']){
+      if(e.key!=='office.'+k)continue;
+      const value=readPref(k);
+      if(allowed[k].includes(value))s[k]=value;
+    }
+    if(['office.held','office.host','office.morning','office.review'].includes(e.key)){
+      showHost();renderPanel();
+    }
+  });
+
   function cancel() {
     endTour();
     if (s.photo) {s.photo=false;wake();return;}
@@ -465,7 +626,14 @@ export function mount(root,{target,memory,readJson,refresh}) {
           ?.catch(()=>toast('当前窗口不支持全屏'));
         break;
       case 'directory':panelAt('directory');break;
+      case 'hall':panelAt('room',14);break;
       case 'settings':panelAt('settings');break;
+      case 'looks':
+        if(art && !s.flat && !s.pendingTeam){
+          s.look=12;s.preview=front();panelAt('looks');
+        }else toast('正在准备角色');
+        break;
+      case 'front':s.preview=front();s.currentCam=null;break;
       case 'wide':s.wide=!s.wide;renderPanel();break;
       case 'framing':s.deskWide=!s.deskWide;renderPanel();break;
       case 'close':case 'stop':cancel();break;
@@ -505,11 +673,23 @@ export function mount(root,{target,memory,readJson,refresh}) {
     const b=ev.target.closest('button');
     if (!b || !root.contains(b)) return;
     const t=b.dataset;
+    if(s.meeting){meetingAction(t.act,t.view);return;}
+    if(t.meet){convene(t.meet);return;}
     if (s.auto && !t.act) {
       if (t.visit!=null || t.who) endTour();
       else {s.auto.paused=true;counter();queueMicrotask(()=>{if(!dead && s.panel)renderPanel();});}
     }
     if (t.act) act(t.act);
+    else if (s.panel==='looks' && (t.boss || t.look!=null)) {
+      if(t.boss && bosses.some(([key])=>key===t.boss)){
+        if(t.boss!==s.boss){
+          art.changeBoss(t.boss);
+          s.boss=t.boss;savePref('boss',t.boss);
+        }
+        s.look=12;
+      }else if(t.look!=null && d?.rows[+t.look] && +t.look<12)s.look=+t.look;
+      s.currentCam=null;renderPanel();wake();
+    }
     else if ('dismiss' in t) speech.dismiss();
     else if ('voice' in t || 'report' in t || 'replay' in t) {
       const row=d?.rows[s.focus],actor=s.actors.get(row?.id);
@@ -539,6 +719,9 @@ export function mount(root,{target,memory,readJson,refresh}) {
       if (s.stars.has(id)) s.stars.delete(id); else s.stars.add(id);
       savePref('stars',[...s.stars]);renderPanel();wake();
     }
+    else if(t.minute && s.minutes?.[t.minute]){
+      s.minuteTab=t.minute;renderPanel(true);wake();
+    }
     else if (t.visit!=null)visit(+t.visit);
     else if (t.who && d?.byId.has(t.who))visit(d.byId.get(t.who).i);
     else if (t.set) {
@@ -548,11 +731,11 @@ export function mount(root,{target,memory,readJson,refresh}) {
         s[k]=t.set;
         if(k==='quality') {layout=true;perf=1;stable=sampleMs=samples=0;}
         if(k==='voice' && t.set==='local' && !speech.available())toast('未找到本机中文语音，将继续显示字幕');
-        savePref(k,t.set);renderPanel();wake();
+        savePref(k,t.set);showHost();renderPanel();wake();
       }
     } else if(t.order) {s.order=t.order;renderPanel(true);}
     else if(t.date) {s.reviewDay=t.date;renderPanel(true);}
-    else if(t.page) {
+    else if(t.page!=null) {
       const reuse=['summary','fills'].includes(t.page)&&['summary','fills'].includes(s.page);
       if(!reuse)cancelDetail();
       s.page=t.page;s.previous=false;renderPanel(true);readDetail();
@@ -590,6 +773,15 @@ export function mount(root,{target,memory,readJson,refresh}) {
         ev.ctrlKey || ev.altKey || ev.metaKey || ev.isComposing ||
         ev.target.matches?.('input,select,textarea,[contenteditable]')) return;
     const k=ev.key.toLowerCase();
+    if(s.meeting){
+      if(ev.repeat)return;
+      if(k==='escape')finishMeeting(s.meeting.phase==='leave');
+      else if(k==='arrowright')meetingAction('later');
+      else if(k==='arrowleft' && s.meeting.phase==='talk')meetingAction('earlier');
+      else if(k===' ' && !ev.target.closest?.('button'))meetingAction('hold');
+      else return;
+      ev.preventDefault();return;
+    }
     if (movement.includes(k)) {
       if (s.panel && s.focus==null || k==='shift' && s.panel) return;
       endTour();
@@ -627,6 +819,10 @@ export function mount(root,{target,memory,readJson,refresh}) {
     return s.orbit ||= {...s.currentCam};
   }
   function zoom(factor) {
+    if(s.panel==='looks'){
+      s.preview.zoom=clamp(s.preview.zoom*factor,.57,s.look===12?3.55:1.61);
+      wake();return;
+    }
     if(s.mode!=='third')return;
     const shot=orbit();
     if(shot)shot.length=clamp(shot.length*factor,3.95,16.54);
@@ -635,17 +831,19 @@ export function mount(root,{target,memory,readJson,refresh}) {
   }
   on(canvas,'wheel',ev=>{
     ev.preventDefault();
-    if (!s.panel)zoom(Math.exp(clamp(ev.deltaY*.001,-.27,.27)));
+    if(s.meeting)return;
+    if (!s.panel || s.panel==='looks')zoom(Math.exp(clamp(ev.deltaY*.001,-.27,.27)));
   },{passive:false});
   on(canvas,'contextmenu',ev=>ev.preventDefault());
   on(canvas,'pointerdown',ev=>{
+    if(s.meeting)return;
     endTour();
-    if(s.panel) {closePanel();return;}
+    if(s.panel && s.panel!=='looks') {closePanel();return;}
     if (!ready) return;
     canvas.setPointerCapture(ev.pointerId);
     canvas.focus({preventScroll:true});
     const x=ev.clientX,y=ev.clientY;
-    const stick=ev.pointerType==='touch' && x<width*.38 && y>height*.51 && s.mode!=='map' && pointers.size===0;
+    const stick=s.panel!=='looks' && ev.pointerType==='touch' && x<width*.38 && y>height*.51 && s.mode!=='map' && pointers.size===0;
     pointers.set(ev.pointerId,{x,y,ox:x,oy:y,stick,moved:false});
     if(stick) {
       pad.style.left=x+'px';pad.style.top=y+'px';pad.hidden=false;
@@ -654,6 +852,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
     wake();
   });
   on(canvas,'pointermove',ev=>{
+    if(s.meeting)return;
     const p=pointers.get(ev.pointerId);
     if (!p) {
       if(ev.pointerType==='mouse' && !s.panel && cam) {
@@ -675,11 +874,11 @@ export function mount(root,{target,memory,readJson,refresh}) {
       const div=Math.max(46,Math.hypot(x-p.ox,y-p.oy));
       s.stick={x:(x-p.ox)/div,y:(y-p.oy)/div};
       pad.firstElementChild.style.transform=`translate(${s.stick.x*37}px,${s.stick.y*37}px)`;
-    } else if(p.moved && s.mode!=='map') {
+    } else if(p.moved && (s.panel==='looks'||s.mode!=='map')) {
       s.dragging=true;s.started=true;
-      const shot=orbit()||s;
+      const show=s.panel==='looks',shot=show?s.preview:orbit()||s;
       shot.yaw-=dx*.006;
-      shot.pitch=clamp(shot.pitch+dy*.0048,s.mode==='first'?-.796:.11,1.18);
+      shot.pitch=clamp(shot.pitch+dy*.0048,show?-.35:s.mode==='first'?-.796:.11,show?.64:1.18);
       canvas.style.cursor='grabbing';
     }
     p.x=x;p.y=y;wake();
@@ -690,7 +889,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
     if (!pin) return;
     if(pin.stick) {s.stick={x:0,y:0};pad.hidden=true;}
     s.dragging=false;canvas.style.cursor='';
-    if(ev.type!=='pointerup'||pin.moved||ev.button!==0||!cam)return;
+    if(s.panel==='looks'||ev.type!=='pointerup'||pin.moved||ev.button!==0||!cam)return;
     const x=ev.clientX-rect.left,y=ev.clientY-rect.top;
     const i=pick(cam,x,y,s.hiddenDesks);
     if (i!=null)visit(i);
@@ -715,11 +914,18 @@ export function mount(root,{target,memory,readJson,refresh}) {
   on(document,'visibilitychange',()=>{
     paused=document.hidden;
     if (paused){
+      if(s.meeting?.phase==='talk' && speech.speaking())s.meeting.resumeVoice=true;
       speech.stop();
       halt();
       clearTimeout(delayedRead);
       controller?.abort();controller=null;
     } else {
+      const m=s.meeting;
+      if(m?.resumeVoice && !m.paused && m.phase==='talk'){
+        m.resumeVoice=false;
+        m.elapsed=0;
+        speech.meeting(m.agenda.items[m.index]);
+      }
       layout=true;wake();readDetail();
     }
   });
@@ -727,6 +933,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
   const time=setInterval(()=>{
     if (paused || document.hidden) return;
     $('#ofClock').textContent=china(now()).slice(11);
+    autoMeet();
     if (s.auto && ready && !s.auto.paused && !s.goal && s.panel && !activeDialog() && !connection?.offline) {
       if ((s.auto.left>1 || !speech.reading()) && --s.auto.left<=0) nextStop();
       counter();
@@ -757,6 +964,8 @@ export function mount(root,{target,memory,readJson,refresh}) {
         seenDay=d.today;
       }
       if (previous && (previous.today!==d.today || previous.sys.started!==d.sys.started)) {
+        if(s.meeting)finishMeeting(false);
+        s.minutes=null;
         speech.stop(true);
         focusedTrade=null;s.deals.clear();clearTimeout(feedTimer);
       }

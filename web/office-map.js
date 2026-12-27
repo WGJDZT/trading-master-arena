@@ -3,7 +3,11 @@ import {esc,signed,tone} from './office-data.js';
 import {icon} from './office-ui.js';
 
 const amber='#ffd28a';
-const mark = (p,w,h)=>({x:(p.x+12.8)/25.6*w,y:(p.z+13.3)/24.9*h});
+// 会议室加深后仍使用原来的紧凑楼层图，房间内的脚印按纵深等比折算。
+const mark=(p,w,h)=>{
+  const z=p.x< -6.9 && p.z< -6.4?-6.4+(p.z+6.4)*6.7/11.8:p.z;
+  return {x:(p.x+12.8)/25.6*w,y:(z+13.3)/24.9*h};
+};
 export function miniPick(x,y,w,h) {
   const onFloor={x:x/w*25.6-12.8,z:y/h*24.9-13.3};
   if(onFloor.z< -6.32) return onFloor.x < -6.9 ? 14 : onFloor.x >6.9 ? 13 : 12;
@@ -15,7 +19,7 @@ export function mapPaint(canvas,s,d,full=false) {
   const w=canvas.width,h=canvas.height,c=canvas.getContext('2d');
   const pos=p=>mark(p,w,h);
   const box=(x,z,a,b,fill,stroke='',r=3)=>{
-    const p=pos({x:x-a*.5,z:z-b*.5});
+    const p={x:(x-a*.5+12.8)/25.6*w,y:(z-b*.5+13.3)/24.9*h};
     c.beginPath();
     if(c.roundRect)c.roundRect(p.x,p.y,a/25.6*w,b/24.9*h,r);
     else c.rect(p.x,p.y,a/25.6*w,b/24.9*h);
@@ -30,9 +34,9 @@ export function mapPaint(canvas,s,d,full=false) {
   c.clearRect(0,0,w,h);
   box(0,-.86,25.1,24.38,'#203550','#65829c',9);
   box(0,2.42,3.67,17.41,'#30515c');
-  for(const [i,x,width,text] of [[14,-9.53,5.5,'周报'],[12,0,13,'办公室'],[13,9.53,5.5,'实验']]){
+  for(const [i,x,width,text] of [[14,-9.53,5.5,'会议'],[12,0,13,'办公室'],[13,9.53,5.5,'实验']]){
     box(x,-9.82,width,5.89,'#344f6b',s.destination===i?amber:'#7694a9',5);
-    if(!full)txt(x,-9.86,text,i===12?amber:'#c8e1f3',21);
+    if(!full)txt(x,i===14?-12.46:-9.86,text,i===12?amber:'#c8e1f3',21);
   }
   for(const p of desks) {
     const row=d?.rows[p.i], seen=s.seen.has(row?.id), dest=s.destination===p.i;
@@ -118,7 +122,7 @@ export function pins(layer) {
         pin.key=k;
         const check=!onlyNumber ? star ? '<em>★</em>' : seen ? icon('check') : '' : '';
         const number=r && !far && (!mini || onlyNumber) ? `<i>${p.name}</i>`:'';
-        const text=short ? ['办公室','实验室','复盘室'][p.i-12] : label;
+        const text=short ? ['办公室','实验室','会议室'][p.i-12] : label;
         b.innerHTML=`<span>${number}${onlyNumber?'':esc(text)}${check}</span>`+
           (amount ? deal ? `<b class="${deal==='买入'?'up':'down'}">刚刚${esc(deal)}</b>` :
             `<b class="${tone(r.day)}">${signed(r.day)}</b>` : '');

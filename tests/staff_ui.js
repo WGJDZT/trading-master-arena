@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 (async()=>{
   for(const [name,w,h] of [['cast',1086,1448],['outfits',1254,1254],
-    ['muse',1254,1254],['fashion',1448,1086]]){
+    ['muse',2304,3072],['fashion',1254,1254]]){
     const data=fs.readFileSync(path.join(__dirname,'../web/office-'+name+'.webp'));
     assert.equal(data.toString('ascii',8,16),'WEBPVP8 ');
     assert.equal(data.readUInt32LE(16)+20,data.length);
@@ -13,9 +13,9 @@ const fs=require('node:fs'),path=require('node:path');
   }
   const {Mesh,JOINTS,MAT}=await import('../web/office-model.js');
   const {distantIndices}=await import('../web/office-surface.js');
-  const {desks}=await import('../web/office-floor.js');
+  const {desks,entry,planMeeting,alongTrack}=await import('../web/office-floor.js');
   const {staff,chairman}=await import('../web/office-people.js');
-  const {modelFor,styleOf,seatOf}=await import('../web/office-styles.js');
+  const {bosses,modelFor,styleOf,seatOf,tileOf}=await import('../web/office-styles.js');
   const {view}=await import('../web/office-play.js');
   const {snapshot,changes}=await import('../web/office-data.js');
   const {persona,briefing,tradeCue,tradeLine,updateActors,performanceAt}=await import('../web/office-personality.js');
@@ -106,8 +106,14 @@ const fs=require('node:fs'),path=require('node:path');
   const mixed=panelHTML(b,{...s,panel:'directory',focus:null,order:'total',team:'mixed'});
   assert.equal((mixed.match(/of-idphoto/g)||[]).length,12);
   assert.equal((mixed.match(/of-muse/g)||[]).length,4);
-  assert.equal(modelFor(12,'mixed'),12);
-  assert.equal(modelFor(12),12);
+  assert.equal(modelFor(12,'mixed'),25);
+  assert.equal(modelFor(12),25);
+  assert.equal(modelFor(12,'studio','other'),25);
+  assert.deepEqual(bosses.map(([key])=>modelFor(12,'studio',key)),[25,26,27,28]);
+  assert.ok(bosses.every(([key])=>seatOf(modelFor(12,'studio',key))===12));
+  const wardrobe=panelHTML(b,{...s,look:12,boss:'ink',focus:null,panel:'looks'});
+  assert.equal((wardrobe.match(/data-boss=/g)||[]).length,4);
+  assert.equal((wardrobe.match(/data-look=/g)||[]).length,12);
   assert.match(html,/data-replay="3"/);assert.match(html,/data-point="TEST0"/);
   assert.doesNotMatch(html,/<i>0/);
   const h=hintHTML({brief:{id:row.id,line:'<script>示例'}},desks[0],row.name,row);
@@ -116,7 +122,7 @@ const fs=require('node:fs'),path=require('node:path');
 
   const portraits=new Set();
   // 以眼平面为基准按实际高度量取半脸，避免依赖固定的网格密度。
-  function checkFace(mesh,features,tile) {
+  function checkFace(mesh,features,tile,style) {
     assert.ok(features.length===4 && features.every(Number.isFinite));
     const [cx,cy,eye,lip]=features;
     assert.equal(Math.floor(cy*4/1448)*4+Math.floor(cx*4/1086),tile);
@@ -141,7 +147,14 @@ const fs=require('node:fs'),path=require('node:path');
     }
     const spans=[21,40,57,72,85,99].map(width);
     assert.ok(spans.every((x,j)=>j===0||x<=spans[j-1]+.2),'颊侧应连续收窄');
-    assert.ok(spans[1]-spans[2]<8 && spans[3]>60,'耳垂以下不应突然凹陷');
+    // 不同眼颏距离须在下半脸的相同相对高度测量。
+    const jaw=style?width(style.height*.56):spans[3];
+    assert.ok(spans[1]-spans[2]<8 && jaw>60,'耳垂以下不应突然凹陷');
+    if(style){
+      assert.ok(Math.abs(width(0)-style.width)<.05);
+      assert.ok(Math.abs(outline.at(-1)[0]-style.height)<1.2);
+      assert.ok(width(style.height*.6)>style.width*.75);
+    }
     // 闭口时两侧唇线重合。开口时口腔边界跟随同一组下颌、嘴角权重。
     const first=upper.base+upper.w*(upper.h-1);
     assert.equal(upper.w,lower.w);
@@ -172,7 +185,7 @@ const fs=require('node:fs'),path=require('node:path');
     let tile,shirt=false,hair=false,loose=false;
     const atlas=(u,v)=>{
       assert.ok(u>=0 && u<1 && v>=0 && v<1);
-      if(options.pigment)assert.ok(v<.75,'三行图集不能采样到第四行');
+      if(options.pigment)assert.equal(v>=.75,seatOf(options.modelIndex)===12,'仅老板使用第四行');
       const cell=Math.floor(v*4)*4+Math.floor(u*4);
       tile??=cell;
       assert.equal(cell,tile,'所有材质均属于当前角色');
@@ -201,8 +214,8 @@ const fs=require('node:fs'),path=require('node:path');
       }
     }
     assert.ok(shirt && hair && tile!=null);
-    assert.equal(tile,seatOf(options.modelIndex));
-    assert.equal(loose,!!options.pigment);
+    assert.equal(tile,tileOf(options.modelIndex));
+    assert.equal(loose,!!options.pigment && styleOf(options.modelIndex).cut!=='crop');
     if(options.pigment){
       // 颈肩和衣领接缝必须共用空间位置，两套纹理可分别采样。
       const shirt=mesh.rings.find(r=>(mesh.coords[r.base*12+11]&15)===MAT.print);
@@ -214,7 +227,7 @@ const fs=require('node:fs'),path=require('node:path');
       }
     }
     for(const [min,max] of wrists)assert.ok(min<-.037 && max>.087,'掌面延伸到袖口内');
-    checkFace(mesh,options.features,tile);
+    checkFace(mesh,options.features,tile,styleOf(options.modelIndex));
     portraits.add(options.modelIndex);
     assert.equal(used.size,JOINTS);
     assert.ok(mesh.coords.every(Number.isFinite));
@@ -238,6 +251,22 @@ const fs=require('node:fs'),path=require('node:path');
       const j=joint*16+4;
       const dot=m[j]*m[j-32]+m[j+1]*m[j-31]+m[j+2]*m[j-30];
       assert.ok(dot>-.98 && dot<=1.00001);
+    }
+  }
+  const plan=planMeeting({...entry,angle:Math.PI});
+  function checkConference(i,group,pose){
+    const track=plan.tracks[i];
+    for(let k=0;k<90;k++){
+      const clock=track.end-1.3+k/30;
+      const motion=alongTrack(track,clock);
+      const speak=motion.arrived && k>=48;
+      Object.assign(motion,{clock,talk:speak?(k-48)/30:-1,remaining:2,mood:1,look:.14,featured:speak});
+      pose(motion);
+      const m=group.bones;
+      assert.ok(m.every(Number.isFinite) && group.expression.every(Number.isFinite));
+      assert.equal(group.featured,speak);
+      assert.ok(Math.abs(Math.min(m[6*16+13],m[7*16+13])-.09)<.006);
+      checkWrists(m);
     }
   }
   for(const team of ['studio','mixed'])for(const d of desks){
@@ -313,22 +342,26 @@ const fs=require('node:fs'),path=require('node:path');
     assert.deepEqual(group.bones,still);
     assert.equal(group.expression[1],0);
     assert.deepEqual([...group.sway],[0,0]);
+    checkConference(d.i,group,p=>animate(p.clock,.033,d.goal,false,true,false,who,false,p));
   }
-  let chief;
-  const walk=chairman({build(draw,options){
-    if(options.bones){
-      const mesh=new Mesh();draw(mesh);checkModel(mesh,options);
-      chief=options;
+  for(const [key] of bosses){
+    let chief;
+    const walk=chairman({build(draw,options){
+      if(options.bones){
+        const mesh=new Mesh();draw(mesh);checkModel(mesh,options);
+        chief=options;
+      }
+      return options;
+    }},key);
+    checkConference(12,chief,p=>walk(p,p.clock,{},true,p.featured));
+    for(let a=0;a<6.29;a+=.1){
+      walk({x:0,z:0,angle:0,stride:a,moving:1},a,{},true);
+      assert.ok(chief.bones.every(Number.isFinite));
+      checkWrists(chief.bones);
+      const feet=[6,7].map(j=>chief.bones[16*j+13]);
+      assert.ok(Math.abs(Math.min(...feet)-.09)<.005);
     }
-    return options;
-  }});
-  assert.equal(portraits.size,21);
-  for(let a=0;a<6.29;a+=.1){
-    walk({x:0,z:0,angle:0,stride:a,moving:1},a,{},true);
-    assert.ok(chief.bones.every(Number.isFinite));
-    checkWrists(chief.bones);
-    const feet=[6,7].map(j=>chief.bones[16*j+13]);
-    assert.ok(Math.abs(Math.min(...feet)-.09)<.005);
   }
-  console.log('staff_ui ok · 21 distinct adult models across two teams, pose, expressions, cameras, steps and trade reports');
+  assert.equal(portraits.size,24);
+  console.log('staff_ui ok · 24 distinct adult models across two teams, pose, expressions, cameras, steps and trade reports');
 })().catch(e=>{console.error(e);process.exitCode=1});
