@@ -2,6 +2,7 @@
 import {MAT,pose} from './office-model.js';
 import {walls,desks,clamp,mix,distance} from './office-floor.js';
 import {screens,makeScreens} from './office-displays.js';
+import {modelFor} from './office-styles.js';
 import {staff,chairman,jackets} from './office-people.js';
 
 const M=MAT.metal,L=MAT.lamp,W=MAT.wood,F=MAT.fabric;
@@ -401,8 +402,8 @@ function interrupts(cam,target,x,z,radius) {
   return Math.hypot(x-target.x-s*vx,z-target.z-s*vz)<radius;
 }
 
-export async function scene(engine,pause) {
-  const decoded=Promise.all(['cast','outfits'].map(async name=>{
+export async function scene(engine,pause,team='studio') {
+  const decoded=Promise.all(['cast','outfits','muse','fashion'].map(async name=>{
     const img=new Image();
     img.src=`/office-${name}.webp`;
     await img.decode();
@@ -463,8 +464,8 @@ export async function scene(engine,pause) {
       g.shadow(d.x,.023,d.z,5.605,2.892,.67);
       g.shadow(d.x+.407*d.side,.027,d.z-.831,2.424,2.072,.519);
     },clear);
-    const animate=staff(engine,d.i);
-    furniture.push({d,table,contact,animate});
+    const animate=staff(engine,d.i,team);
+    furniture.push({d,table,contact,animate,models:new Map([[modelFor(d.i,team),animate]])});
     if (d.i%3===2) await pause();
   }
   const marker=engine.build(g=>{
@@ -478,6 +479,25 @@ export async function scene(engine,pause) {
   await pause();
   engine.uploadCast(sheets);
   engine.bake();
+  // 只在首次换装时构建差异角色。准备期间继续显示当前阵容，最后一次性切换。
+  let swap=0;
+  async function changeTeam(team) {
+    const request=++swap;
+    for(const {d,models} of furniture) {
+      const key=modelFor(d.i,team);
+      if(models.has(key))continue;
+      await pause();
+      if(request!==swap)return false;
+      models.set(key,staff(engine,d.i,team));
+    }
+    for(const item of furniture) {
+      const next=item.models.get(modelFor(item.d.i,team));
+      if(next===item.animate)continue;
+      item.animate(0,0,null,false,false,true);
+      item.animate=next;
+    }
+    return true;
+  }
   let slide=0;
   function update(cam,state,dt) {
     const {person,subject,focus,mode,t,work,goal,steps}=state;
@@ -527,5 +547,5 @@ export async function scene(engine,pause) {
     }
     player(person,t,cam,mode!=='first' && focus==null);
   }
-  return {update,feed:data=>display.update(data,engine.upload),dispose:()=>display.dispose()};
+  return {update,changeTeam,feed:data=>display.update(data,engine.upload),dispose(){swap++;display.dispose();}};
 }

@@ -1,3 +1,4 @@
+import {modelFor,styleOf} from './office-styles.js';
 /* 场景界面与原看板使用同一份快照及 B/S、复盘、候选 K 线弹窗。 */
 import {esc,cash,signed,price,percent,ratio,china,minute,valid,tone,sortRows,commonPositions} from './office-data.js';
 import {places} from './office-floor.js';
@@ -213,12 +214,15 @@ function orderOptions(d,s) {
 }
 // 虚构员工的年龄和照片跟随工号。名册排序不影响工位、角色或交易数据。
 const ages=[23,22,25,24,27,23,26,21,22,25,21,20];
-const portrait=i=>`<span class="of-idphoto" aria-hidden="true"
-    style="background-position:${i%4*100/3}% ${Math.floor(i/4)*100/3}%"></span>`;
+function portrait(i,team) {
+  const fresh=!!styleOf(modelFor(i,team));
+  return `<span class="of-idphoto${fresh?' of-muse':''}" aria-hidden="true"
+    style="background-position:${i%4*100/3}% ${Math.floor(i/4)*100/(fresh?2:3)}%"></span>`;
+}
 function directory(d,s){
   const list=s.order==='i' ? d.rows : sortRows(d.rows,s.order);
   const links=`<div class="of-shortcuts">${places.slice(12).map((p,j)=>visit(p,icon(['home','dot','book'][j])+p.name)).join('')}</div>`;
-  const rows=list.map(r=>`<div class="of-roster">${star(r,s)}${visit(r,`${portrait(r.i)}
+  const rows=list.map(r=>`<div class="of-roster">${star(r,s)}${visit(r,`${portrait(r.i,s.team)}
       <span class="of-identity"><span>${staffName(r)}</span>
         <small>${ages[r.i]} 岁 <span class="of-trait">${persona(r.id).trait}</span></small></span>
       <small class="of-checked">${s.seen.has(r.id)?icon('check'):'未巡'}</small>
@@ -298,6 +302,8 @@ const setting=(s,k,label,choices)=>title(label)+`<div class="of-switch" data-opt
   ${choices.map(([value,name])=>tab('set',name,value,s[k]===value)).join('')}</div>`;
 function options(s) {
   return panel('场景设置','',
+    setting(s,'team','员工造型',[['studio','清甜与御姐'],['mixed','男女混合']])+
+    `<p class="of-note" role="status">${s.pendingTeam?'正在切换造型…':s.team==='mixed'?'保留八位男员工和四位新造型女员工。':'十二位女员工，各有自己的发型和穿搭。'}</p>`+
     setting(s,'light','窗外时间',[['auto','跟随北京时间'],['day','白天'],['night','夜景']])+
     setting(s,'quality','画面与功耗',[['low','节能'],['auto','均衡'],['high','高清']])+
     setting(s,'tags','工位铭牌',[['name','姓名'],['day','每日盈亏'],['off','隐藏']])+

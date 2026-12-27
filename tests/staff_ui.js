@@ -3,7 +3,8 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 (async()=>{
-  for(const [name,w,h] of [['cast',1086,1448],['outfits',1254,1254]]){
+  for(const [name,w,h] of [['cast',1086,1448],['outfits',1254,1254],
+    ['muse',1254,1254],['fashion',1448,1086]]){
     const data=fs.readFileSync(path.join(__dirname,'../web/office-'+name+'.webp'));
     assert.equal(data.toString('ascii',8,16),'WEBPVP8 ');
     assert.equal(data.readUInt32LE(16)+20,data.length);
@@ -14,6 +15,7 @@ const fs=require('node:fs'),path=require('node:path');
   const {distantIndices}=await import('../web/office-surface.js');
   const {desks}=await import('../web/office-floor.js');
   const {staff,chairman}=await import('../web/office-people.js');
+  const {modelFor,styleOf,seatOf}=await import('../web/office-styles.js');
   const {view}=await import('../web/office-play.js');
   const {snapshot,changes}=await import('../web/office-data.js');
   const {persona,briefing,tradeCue,tradeLine,updateActors,performanceAt}=await import('../web/office-personality.js');
@@ -99,7 +101,13 @@ const fs=require('node:fs'),path=require('node:path');
   assert.equal((roster.match(/of-idphoto/g)||[]).length,12);
   const ages=Array.from(roster.matchAll(/(\d+) 岁/g),m=>Number(m[1]));
   assert.equal(ages.length,12);
-  assert.ok(ages.every(n=>n>=18 && n<=28));
+  assert.ok(ages.every(n=>n>=20 && n<=27));
+  assert.equal((roster.match(/of-muse/g)||[]).length,12);
+  const mixed=panelHTML(b,{...s,panel:'directory',focus:null,order:'total',team:'mixed'});
+  assert.equal((mixed.match(/of-idphoto/g)||[]).length,12);
+  assert.equal((mixed.match(/of-muse/g)||[]).length,4);
+  assert.equal(modelFor(12,'mixed'),12);
+  assert.equal(modelFor(12),12);
   assert.match(html,/data-replay="3"/);assert.match(html,/data-point="TEST0"/);
   assert.doesNotMatch(html,/<i>0/);
   const h=hintHTML({brief:{id:row.id,line:'<script>示例'}},desks[0],row.name,row);
@@ -164,6 +172,7 @@ const fs=require('node:fs'),path=require('node:path');
     let tile,shirt=false,hair=false,loose=false;
     const atlas=(u,v)=>{
       assert.ok(u>=0 && u<1 && v>=0 && v<1);
+      if(options.pigment)assert.ok(v<.75,'三行图集不能采样到第四行');
       const cell=Math.floor(v*4)*4+Math.floor(u*4);
       tile??=cell;
       assert.equal(cell,tile,'所有材质均属于当前角色');
@@ -192,10 +201,21 @@ const fs=require('node:fs'),path=require('node:path');
       }
     }
     assert.ok(shirt && hair && tile!=null);
-    assert.equal(loose,[1,5,7,9].includes(tile));
+    assert.equal(tile,seatOf(options.modelIndex));
+    assert.equal(loose,!!options.pigment);
+    if(options.pigment){
+      // 颈肩和衣领接缝必须共用空间位置，两套纹理可分别采样。
+      const shirt=mesh.rings.find(r=>(mesh.coords[r.base*12+11]&15)===MAT.print);
+      const neck=mesh.rings.find(r=>(mesh.coords[r.base*12+11]&15)===MAT.portrait && r.w===shirt.w);
+      assert.equal(neck.w,shirt.w);
+      for(let j=0;j<neck.w;j++){
+        for(let k=0;k<3;k++)assert.equal(mesh.coords[(neck.base+(neck.h-1)*neck.w+j)*12+k],
+          mesh.coords[(shirt.base+j)*12+k]);
+      }
+    }
     for(const [min,max] of wrists)assert.ok(min<-.037 && max>.087,'掌面延伸到袖口内');
     checkFace(mesh,options.features,tile);
-    portraits.add(tile);
+    portraits.add(options.modelIndex);
     assert.equal(used.size,JOINTS);
     assert.ok(mesh.coords.every(Number.isFinite));
     assert.ok(mesh.flex.length<=4*mesh.count && Array.from(mesh.flex).every(Number.isFinite));
@@ -203,7 +223,14 @@ const fs=require('node:fs'),path=require('node:path');
       assert.equal(idx.length%3,0);
       assert.ok(idx.every(k=>Number.isInteger(k)&&k>=0&&k<mesh.count));
     }
-    assert.ok(coarse.length>0 && coarse.length<mesh.indices.length*.68);
+    assert.ok(coarse.length>0 && coarse.length<mesh.indices.length*.35);
+    for(const {base,w,h,reverse} of mesh.rings){
+      if(!reverse)continue;
+      // 椭球的第一条纬线在下方。粗模也应当朝外，且不能翻转上下两个极点。
+      const start=coarse.indexOf(base);
+      assert.ok(start>=0 && coarse[start+1]>base && coarse[start+1]<base+w);
+      assert.ok(coarse[start+2]>=base+2*w && coarse[start+2]<base+h*w);
+    }
   }
   function checkWrists(m) {
     for(const joint of [13,14]){
@@ -213,7 +240,7 @@ const fs=require('node:fs'),path=require('node:path');
       assert.ok(dot>-.98 && dot<=1.00001);
     }
   }
-  for(const d of desks){
+  for(const team of ['studio','mixed'])for(const d of desks){
     const who=actor.get(ids[d.i]);
     const scene={person:{...d.goal},mode:'third',nearDesk:d.i,listening:true};
     for(const [w,h] of [[390,844],[1440,900],[1280,720]]) {
@@ -237,7 +264,12 @@ const fs=require('node:fs'),path=require('node:path');
       checkModel(mesh,options);
       return group=options;
     }};
-    const animate=staff(engine,d.i);
+    const animate=staff(engine,d.i,team);
+    const fresh=team==='studio'||[1,5,7,9].includes(d.i);
+    assert.equal(group.modelIndex,fresh?13+d.i:d.i);
+    assert.equal(!!styleOf(group.modelIndex),fresh);
+    assert.equal(!!group.pigment,fresh);
+    assert.equal(group.shown,false);
     const poses=new Set();
     for(const kind of ['buy','sell','win','loss',null]) {
       who.talk=.64;who.action=kind?{kind,mix:1,age:.65}:null;
@@ -290,7 +322,7 @@ const fs=require('node:fs'),path=require('node:path');
     }
     return options;
   }});
-  assert.equal(portraits.size,13);
+  assert.equal(portraits.size,21);
   for(let a=0;a<6.29;a+=.1){
     walk({x:0,z:0,angle:0,stride:a,moving:1},a,{},true);
     assert.ok(chief.bones.every(Number.isFinite));
@@ -298,5 +330,5 @@ const fs=require('node:fs'),path=require('node:path');
     const feet=[6,7].map(j=>chief.bones[16*j+13]);
     assert.ok(Math.abs(Math.min(...feet)-.09)<.005);
   }
-  console.log('staff_ui ok · 13 distinct adults, pose, expressions, cameras, steps and trade reports');
+  console.log('staff_ui ok · 21 distinct adult models across two teams, pose, expressions, cameras, steps and trade reports');
 })().catch(e=>{console.error(e);process.exitCode=1});

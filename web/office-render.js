@@ -63,6 +63,7 @@ layout(location=4) in float type;
 layout(location=5) in vec4 flex;
 uniform vec4 expression;
 uniform vec2 sway;
+uniform vec4 appearance;
 uniform mat4 camera, model, lightMatrix;
 uniform mat4 joints[${JOINTS}];
 out vec3 rgb, world, n, sunCoord;
@@ -83,7 +84,16 @@ void main(){
     transform=joints[joint];
     point.y+=dot(flex,expression);
     if(joint==1)point.z+=flex.y*expression.y*.32;
-    if((code&15)==15 && tex.y<0.)point.xz+=sway*tex.y*tex.y;
+    if((code&15)==15 && tex.y<0.){
+      // 发根跟随头部转动，垂发到肩处逐渐跟随躯干，避免转身时发尾穿过衣领。
+      if(appearance.w>1. && point.y<-.071){
+        mat3 back=transpose(mat3(transform))*mat3(joints[0]);
+        float rest=.87*smoothstep(.071,.208,-point.y);
+        point=mix(point,back*point,rest);
+        dir=mix(dir,back*dir,rest);
+      }
+      point.xz+=sway*tex.y*tex.y;
+    }
     if((joint==13 || joint==14) && point.y<.034){
       vec3 fore=transpose(mat3(transform))*joints[joint-2][1].xyz;
       vec3 axis=normalize(mix(fore,vec3(0.,1.,0.),smoothstep(-.034,.034,point.y)));
@@ -110,7 +120,7 @@ in vec3 rgb, world, n, sunCoord;
 in vec2 uv;
 flat in int mat;
 uniform vec3 eye, sun;
-uniform vec4 features;
+uniform vec4 features, appearance;
 uniform vec4 expression;
 uniform float night;
 uniform sampler2D screen, portrait, outfits;
@@ -118,6 +128,10 @@ uniform sampler2DShadow shadows;
 uniform float texel;
 out vec4 pixel;
 
+// 原班底图集四行，新形象三行。统一在纹理采样时换算纵坐标，保留眼、唇和袖口的定位。
+vec3 sampleCast(sampler2D sheet,vec2 p){
+  return texture(sheet,vec2(p.x,p.y*appearance.w)).rgb;
+}
 float rand(vec2 p){
   vec3 a=fract(p.xyx*vec3(.1031,.1030,.0973));
   a+=dot(a,a.yzx+33.33);
@@ -156,8 +170,8 @@ void main(){
       pixel=vec4(mix(color,vec3(.81,.715,.68),teeth)*tint,1.);
       return;
     }else if(mat==17){
-      vec3 fabric=texture(outfits,uv).rgb;
-      if(rgb.r<0.)fabric=mix(fabric,texture(outfits,vec2(-rgb.r,rgb.g)).rgb*.966,rgb.b);
+      vec3 fabric=sampleCast(outfits,uv).rgb;
+      if(rgb.r<0.)fabric=mix(fabric,sampleCast(outfits,vec2(-rgb.r,rgb.g)).rgb*.966,rgb.b);
       color=fabric*(.665+.424*wrap);
     }else if(mat==16){
       float facing=clamp(dot(view,normal),0.,1.);
@@ -170,7 +184,7 @@ void main(){
       vec2 p=uv*size-features.xy;
       vec2 cheek=(features.xy+vec2(42.+p.x*.08,33.+clamp(p.y*.12,0.,15.)))/size;
       float rear=clamp(-1.-rgb.g,0.,1.);
-      vec3 base=mix(texture(portrait,uv).rgb,texture(portrait,cheek).rgb,rear);
+      vec3 base=mix(sampleCast(portrait,uv).rgb,sampleCast(portrait,cheek).rgb,rear);
       vec2 lid=vec2(p.x-sign(p.x)*features.z,p.y);
       // 眼睑合拢时睫毛也顺着上眼皮下移，减少角膜亮斑和细线闪烁。
       if(expression.x>.52 && rgb.b>.48){
@@ -192,9 +206,9 @@ void main(){
       color+=(.032+.086*dew)*pow(gloss,23.)*(1.-rear)+vec3(.31,.34,.37)*gleam;
       color+=vec3(.022,.003,.002)*face*(1.-wrap);
     }else if(mat==14){
-      vec3 photo=texture(portrait,uv).rgb;
+      vec3 photo=sampleCast(portrait,uv).rgb;
       // 发际线缝合处同时采样鬓角和后脑，侧视时不露出直边。
-      color=rgb.r<0. ? mix(texture(portrait,vec2(-rgb.r,rgb.g)).rgb,photo*.78,rgb.b) : photo*rgb;
+      color=rgb.r<0. ? mix(sampleCast(portrait,vec2(-rgb.r,rgb.g)).rgb,photo*.78,rgb.b) : photo*rgb;
       color*=.699+.389*wrap;
       color+=.032*pow(max(0.,dot(normal,normalize(key+view))),18.);
     }else{
@@ -213,11 +227,20 @@ void main(){
         float ribbon=sin(run*.74)*.107+.064*sin(run*1.51)+.065*sin(run*.317);
         ribbon+=.062*cos(3.17*run+1.4*cos(t*8.))*(1.-smoothstep(.12,1.,fwidth(run)));
         float glow=exp(-34.*(t-.323)*(t-.323));
-        vec3 base=vec3(.221,.157,.176)*(1.+ribbon-.18*t)+vec3(.115,.107,.126)*glow;
+        vec3 base=appearance.rgb*(1.+ribbon-.18*t)+vec3(.115,.107,.126)*glow;
+        if(appearance.w>1.){
+          // 柔光沿发束方向分段起伏，缩远后逐渐滤除细丝。
+          float shine=t+.037*sin(uv.x*4.)+.022*sin(run*.4);
+          float fine=1.-smoothstep(.28,1.9,fwidth(run));
+          float streak=exp(-86.*(shine-.48)*(shine-.48))+.5*exp(-132.*(shine-.86)*(shine-.86));
+          base+=vec3(.085,.081,.109)*streak*(.68+.32*sin(run*.7));
+          base+=vec3(.038,.036,.041)*fine*sin(run*2.35+3.*shine);
+          base*=.946+.108*clamp(dot(normal,view),0.,1.);
+        }
         root=smoothstep(.0,1.,rgb.b);
-        fiber=mix(base,texture(portrait,vec2(-rgb.r,rgb.g)).rgb*.953,root);
+        fiber=mix(base,sampleCast(portrait,vec2(-rgb.r,rgb.g)).rgb*.953,root);
         rimWeight=mix(rimWeight,.124,root);
-      }else fiber=rgb.r<0.?texture(portrait,vec2(-rgb.r,rgb.g)).rgb*rgb.b:rgb;
+      }else fiber=rgb.r<0.?sampleCast(portrait,vec2(-rgb.r,rgb.g)).rgb*rgb.b:rgb;
       color=fiber*mix(.65+.42*wrap+detail*.065,.694+.405*wrap,root);
       color+=vec3(.81,.85,1.)*(.007+.115*sheen)*(.69+.31*detail)*wrap*(1.-root);
     }
@@ -324,7 +347,7 @@ export function renderer(canvas,quality) {
   const sky=program(gl,skyVertex,skyPixel,'right up back lens night');
   const lens=program(gl,skyVertex,lensPixel,'background radius amount');
   const depth=program(gl,depthVertex,depthPixel,'model lightMatrix');
-  const lit=program(gl,vertex,pixel,'model camera eye night sun lightMatrix screen shadows texel joints portrait outfits expression sway features');
+  const lit=program(gl,vertex,pixel,'model camera eye night sun lightMatrix screen shadows texel joints portrait outfits expression sway features appearance');
   const sun=unit([-.84,1.02,-.54]), matrix=sunMatrix(sun);
   const groups=[], buffers=[];
   const size=quality==='low'?1024:2048;
@@ -353,9 +376,11 @@ export function renderer(canvas,quality) {
   edges();
   gl.texStorage2D(gl.TEXTURE_2D,12,gl.RGBA8,2048,2048);
   parameter(gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
-  const cast=[gl.createTexture(),gl.createTexture()];
+  // 纹理单元 4、5 给背景虚化使用，造型切换只切采样器，不重传图集。
+  const units=[2,3,6,7],cast=units.map(()=>gl.createTexture());
+  let currentUnit=0;
   cast.forEach((texture,i)=>{
-    gl.activeTexture(gl.TEXTURE2+i);
+    gl.activeTexture(gl.TEXTURE0+units[i]);
     gl.bindTexture(gl.TEXTURE_2D,texture);
     edges();
     parameter(gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
@@ -364,7 +389,7 @@ export function renderer(canvas,quality) {
   gl.activeTexture(gl.TEXTURE0);
   function uploadCast(sheets) {
     sheets.forEach((img,i)=>{
-      gl.activeTexture(gl.TEXTURE2+i);
+      gl.activeTexture(gl.TEXTURE0+units[i]);
       gl.bindTexture(gl.TEXTURE_2D,cast[i]);
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);
       gl.generateMipmap(gl.TEXTURE_2D);
@@ -418,6 +443,14 @@ export function renderer(canvas,quality) {
       gl.uniform4fv(program.expression,g.expression);
       gl.uniform2fv(program.sway,g.sway);
       gl.uniform4fv(program.features,g.features);
+      const unit=g.pigment?6:2;
+      if(currentUnit!==unit){
+        gl.uniform1i(program.portrait,unit);
+        gl.uniform1i(program.outfits,unit+1);
+        currentUnit=unit;
+      }
+      if(g.pigment)gl.uniform4f(program.appearance,...g.pigment,4/3);
+      else gl.uniform4f(program.appearance,.221,.157,.176,1);
       const m=g.bones,e=cam.eye;
       // 聚焦人物始终保留近景精度，背景虚化和跨过多排工位的人物共用远景索引。
       far=g.far && !g.featured && (cam.close>0 ||
@@ -536,8 +569,7 @@ export function renderer(canvas,quality) {
     gl.uniform1f(lit.night,night);
     gl.uniform1i(lit.screen,0);
     gl.uniform1i(lit.shadows,1);
-    gl.uniform1i(lit.portrait,2);
-    gl.uniform1i(lit.outfits,3);
+    currentUnit=0;
     gl.uniform1f(lit.texel,depthReady && !cheap ? 1/size : 0);
     for (const g of groups) if (g.shown && !g.alpha && !(close && g.featured)) draw(g,lit,cam);
     gl.depthMask(false);

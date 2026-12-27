@@ -1,5 +1,6 @@
 /* 裁剪在每一位角色的关节空间完成。服装图集只存布料与领型，明暗随曲面和室内光线变化。 */
 import {MAT} from './office-model.js';
+import {styles,styleOf,seatOf} from './office-styles.js';
 import {loft,surface} from './office-surface.js';
 import {skins,petite,skinUV} from './office-faces.js';
 import {clamp} from './office-floor.js';
@@ -7,10 +8,11 @@ import {clamp} from './office-floor.js';
 const cloth=MAT.fabric,metal=MAT.metal;
 const steel='#b9c0ce',gold='#cba775',ink='#1a2230';
 export const jackets=['#19213e','#e8dac4','#491526','#a3a9c3','#202440','#8d253e',
-  '#23403a','#8fa89e','#874633','#40304d','#252b36','#817895','#241e33'];
+  '#23403a','#8fa89e','#874633','#40304d','#252b36','#817895','#241e33',...styles.map(s=>s.jacket)];
 const cuffs=['#1d2b47','#f3e7d4','#811b2c','#252539','#c2ccea','#ffddbe',
-  '#183934','#3d6358','#693a2c','#d7bfdd','#157578','#3f384a','#f2f5fa'];
-const pants=i=>[3,7,8,11].includes(i)?'#354256':i===6||i===10?'#5b5148':'#202737';
+  '#183934','#3d6358','#693a2c','#d7bfdd','#157578','#3f384a','#f2f5fa',...styles.map(s=>s.cuff)];
+const pants=i=>styleOf(i)?[1,6,7,8,11].includes(seatOf(i))?'#70668d':'#303353':
+  [3,7,8,11].includes(i)?'#354256':i===6||i===10?'#5b5148':'#202737';
 export const shoulder=i=>petite(i)?.179:i===6||i===12?.207:.194;
 export const collar=i=>petite(i)?.507:i===6||i===12?.553:.538;
 const centers=[160,476,789,1101,164,473,787,1102,163,472,788,1101,164];
@@ -22,9 +24,53 @@ const neckline=[
   [45,44,43,40,34],[35,24,18,13,7],[46,21,17,13,9],[28,27,25,20,14],
   [31,25,20,13,7]
 ];
-const uv=(i,x,y)=>[(centers[i]+x)/1254,(origins[i>>2]+y)/1254];
+function uv(i,x,y) {
+  if(!styleOf(i))return [(centers[i]+x)/1254,(origins[i>>2]+y)/1254];
+  const id=seatOf(i);
+  const center=[156,157,157,158,159,158,157,157,157,158,158,157][id];
+  return [(id%4+(center+x)/313.5)/4,((id>>2)+y/313.5)/4];
+}
+
+// 从下颌收至颈部，再逐渐展开至锁骨。最后一圈与实际衣领共用顶点位置。
+function necklineSkin(g,i,rim) {
+  const [cx,,,,,chin]=styleOf(i).points;
+  const neck=[[.758,.042,.043,.63],[.687,.043,.044,.67],[.663,.043,.044,.736],
+    [.646,.044,.045,.842],[.636,.045,.046,.899],[0,0,0,.945,.3],[0,0,0,.983,.64],[0,0,0,.939,1]];
+  const skin=neck.map(([y,rx,rz,shade,t=0],j)=>rim.map(([ex,ey,ez],k)=>{
+    const a=2*k*Math.PI/rim.length,x=Math.sin(a),z=Math.cos(a);
+    const h=t ? .636+t*(ey-.636) : y;
+    const side=t**1.87;
+    const px=t?x*.045*(1-side)+ex*side:x*rx;
+    const pz=t?(z*.046+.005)*(1-side)+ez*side:z*rz+.005;
+    const clavicle=Math.exp(-(((t-.78+.28*Math.abs(x))/.16)**2))*Math.max(0,z);
+    const tendon=Math.exp(-(((Math.abs(x)-(.22+clamp((h-.61)*6,0,.64)))/.16)**2));
+    const ao=shade*(1-.038*x*x-.043*tendon+.033*clavicle
+      -(.121-.088*x*x)*Math.exp(-(((h-.659)/.018)**2))*Math.max(0,z));
+    return [px,h,pz+clavicle*.0016*(1-t**4),(cx+21*x)/1086,(chin+20+15*j/(neck.length-1))/1448,
+      null,[ao*1.072,ao*1.031,ao*1.012]];
+  }));
+  surface(g,skin,skins[i],MAT.portrait);
+  if(seatOf(i)===3){
+    // 吊坠贴在锁骨下方，细链沿着同一圈颈肩截面下垂。
+    let prev;
+    for(let j=-8;j<=8;j++){
+      const k=(rim.length+j)%rim.length,u=6.24-Math.abs(j)*.204;
+      const a=Math.floor(u),t=u-a;
+      const pos=[0,1,2].map(n=>skin[a][k][n]*(1-t)+skin[a+1][k][n]*t);
+      pos[2]+=.0026;
+      if(prev)g.rod(prev,pos,.00088,gold,6,metal);
+      if(!j){
+        g.rod(pos,[0,pos[1]-.004,pos[2]+.006],.0012,gold,7,metal);
+        g.oval(0,pos[1]-.005,pos[2]+.006,.0054,.007,.003,gold,10,8,metal);
+        g.oval(0,pos[1]-.005,pos[2]+.007,.004,.0055,.003,'#5482c8',10,8,metal);
+      }
+      prev=pos;
+    }
+  }
+}
 
 function jacket(g,i) {
+  const style=styleOf(i);
   const w=shoulder(i),slim=petite(i),r=slim?.047:.057;
   const waist=slim?.131:.153;
   // 颈部和衣领共用连续截面，领口与下颌用柔和阴影过渡。
@@ -39,16 +85,20 @@ function jacket(g,i) {
     [.005,waist+.018,.137,0,94,296],[-.017,waist+.017,.138,0,94,303],
     [-.022,waist+.013,.134,0,93,305],[-.024,.01,.01,0,12,307]
   ];
-  // 颈部下缘藏在领口内，越靠近下颌，环境光越弱。
-  const neck=[[.757,.88,.87,.48],[.696,.94,.95,.46],[.669,.92,.94,.515],
-    [.647,.945,.96,.59],[.633,.98,1.01,.68],[.625,1.01,1.045,.76],[.605,1.04,1.05,.78],[.565,1.03,1.04,.61]];
-  const skin=neck.map(([y,rx,rz,shade],j)=>Array.from({length:28},(_,k)=>{
-    const a=k*Math.PI/14,x=Math.sin(a),z=Math.cos(a);
-    const tendon=.092*Math.exp(-(((Math.abs(x)-(.38+(y-.62)*4))/.16)**2));
-    const ao=shade*(1-.071*x*x-tendon-.09*Math.exp(-(((y-.654)/.017)**2))*Math.max(0,z));
-    return [x*rx*r,y,z*rz*r+.005,...skinUV(i,x,j/(neck.length-1)),null,[ao*1.068,ao*.974,ao*.95]];
-  }));
-  surface(g,skin,skins[i],MAT.portrait);
+  if(style){
+    cut.splice(0,3,[.619,.073,.081,.003,48,0,1],[.613,.087,.089,.002,52,9,1]);
+  }else{
+    // 颈部下缘藏在领口内，越靠近下颌，环境光越弱。
+    const neck=[[.757,.88,.87,.48],[.696,.94,.95,.46],[.669,.92,.94,.515],
+      [.647,.945,.96,.59],[.633,.98,1.01,.68],[.625,1.01,1.045,.76],[.605,1.04,1.05,.78],[.565,1.03,1.04,.61]];
+    const skin=neck.map(([y,rx,rz,shade],j)=>Array.from({length:28},(_,k)=>{
+      const a=k*Math.PI/14,x=Math.sin(a),z=Math.cos(a);
+      const tendon=.092*Math.exp(-(((Math.abs(x)-(.38+(y-.62)*4))/.16)**2));
+      const ao=shade*(1-.071*x*x-tendon-.09*Math.exp(-(((y-.654)/.017)**2))*Math.max(0,z));
+      return [x*rx*r,y,z*rz*r+.005,...skinUV(i,x,j/(neck.length-1)),null,[ao*1.068,ao*.974,ao*.95]];
+    }));
+    surface(g,skin,skins[i],MAT.portrait);
+  }
   const rows=cut.map(([y,rx,rz,dz,sw,v,shade])=>Array.from({length:56},(_,j)=>{
     const a=j*Math.PI/28,x=Math.sin(a),z=Math.cos(a);
     const fold=Math.max(0,1-Math.abs(y-.4)*3.9);
@@ -56,15 +106,17 @@ function jacket(g,i) {
     const depth=rz*z+dz+(shade?0:.011*x*x*z)+Math.min(0,z)*.005*pleat;
     const rise=y>.618?0:Math.min(1,(.619-y)*55);
     const edge=Math.max(0,Math.min(1,(y-.38)*5.2));
-    const arc=Math.abs(x)*4,lo=Math.min(3,Math.floor(arc)),line=neckline[i];
+    const arc=Math.abs(x)*4,lo=Math.min(3,Math.floor(arc)),line=style?.neck||neckline[i];
     const neck=(line[lo]+(arc-lo)*(line[lo+1]-line[lo])-4)*clamp(4*z,0,1);
-    const front=v+rise*edge*(Math.abs(x)*(v<45?10:6)+4)+neck*Math.max(0,1-v/222)**1.55;
-    const height=y+(.009-.000515*neck)*Math.max(0,1-v/104);
+    const front=style?v+(6+neck)*Math.max(0,1-v/185)**1.5:
+      v+rise*edge*(Math.abs(x)*(v<45?10:6)+4)+neck*Math.max(0,1-v/222)**1.55;
+    const height=style?y-.00049*neck*Math.max(0,1-v/176):y+(.009-.000515*neck)*Math.max(0,1-v/104);
     // 另一组坐标取自袖山的素色面料，沿侧缝过渡，领带、别针和滚边只留在前襟。
     const [u2,v2]=uv(i,-128-8*x,107+v*.45);
-    const blend=clamp((.49-z)*1.9,0,1);
+    const blend=style?clamp((.34-z)*2.83,0,1):clamp((.49-z)*1.9,0,1);
     return [x*rx,height,depth,...uv(i,x*sw,front),null,[-u2,v2,blend]];
   }));
+  if(style)necklineSkin(g,i,rows[0]);
   surface(g,rows,jackets[i],MAT.print);
 }
 
@@ -79,7 +131,7 @@ function sleeves(g,i,sections,side) {
 }
 
 function legs(g,i,j) {
-  const color=pants(i),shoe=[3,7,8,10,11].includes(i)?'#d2cbba':'#362c2c';
+  const color=pants(i),shoe=(styleOf(i)?.sweet||[3,7,8,10,11].includes(i))?'#d2cbba':'#362c2c';
   g.joint(2+j,b=>loft(b,[[.079,.023,.022],[.04,.089,.101],[0,.105,.112],
     [-.095,.108,.11],[-.297,.092,.093],[-.431,.078,.085],[-.488,.078,.079],
     [-.527,.054,.046],[-.534,.005,.005]],color,14));
@@ -120,7 +172,7 @@ function skin(g,i,sections,n,dir=0) {
 }
 
 function arms(g,i,j) {
-  const dir=j*2-1,r=petite(i)?.054:.061;
+  const id=seatOf(i),style=styleOf(i),dir=j*2-1,r=petite(i)?.054:.061;
   g.joint(9+j,b=>{
     sleeves(b,i,[[.387,.004,.004,202],[.379,.036,.038,193],[.351,r*.92,r*.95,182],
       [.313,r,r,168],[.289,r*.95,r,157],[.26,r*1.03,r*1.04,149],
@@ -133,8 +185,8 @@ function arms(g,i,j) {
     sleeves(b,i,[[.255,.039,.041,299],[.251,.053,.052,296],[.21,.052,.053,278],
       [.195,.055,.06,267],[.089,r,r,228],[.039,r*1.03,r*1.02,211],
       [.016,r*.96,r,200],[0,r,r,184],[-.032,r*.78,r*.74,173],[-.051,.005,.005,167]],dir);
-    if((i===0 && dir===1)||(dir===-1 && i!==0 && i%3!==1)){
-      b.cylinder(0,.291,0,.045,.043,.028,i===0?'#453025':ink,14);
+    if((id===0 && dir===1)||(dir===-1 && id!==0 && id%3!==1)){
+      b.cylinder(0,.291,0,.045,.043,.028,id===0?'#453025':ink,14);
       b.cylinder(0,.294,0,.046,.045,.003,steel,14,metal);
     }
   });
@@ -145,7 +197,7 @@ function arms(g,i,j) {
       [-.039,.034,.03,0,0,.79],[-.048,.037,.033,0,0,.73]],32,dir);
     skin(b,i,[[.074,.006,.006,.012,-dir*.022],[.054,.019,.016,.011,-dir*.021],
       [.035,.020,.015,.009,-dir*.019],[.014,.012,.011,.006,-dir*.015]],12);
-    if(i===0 && dir===1){
+    if(id===0 && dir===1){
       b.oval(0,-.022,-.043,.021,.017,.008,gold,12,8,metal);
       b.oval(0,-.022,-.049,.017,.014,.004,ink,12,8);
     }
@@ -158,18 +210,22 @@ function arms(g,i,j) {
   });
   // 手指分成两节。食指可独立伸出，余下三指一起蜷曲。
   for(let f=0;f<4;f++){
-    const first=f===0,x=dir*(f-1.5)*.021,l=[.043,.046,.043,.035][f],r=.0101-.00043*f;
+    const first=f===0,x=dir*(f-1.5)*.021,length=[.043,.046,.043,.035][f],r=.0101-.00043*f;
+    // 近节到同一个弯曲轴，指尖长度再分开，握拳时指节外沿仍能连续相接。
+    const hinge=style?.044:length;
     g.joint((first?15:17)+j,b=>{
-      skin(b,i,[[l+.006,r*.38,r*.43,.001,x],[l,r,r,.001,x,.86],
+      const l=hinge;
+      skin(b,i,[[l+(style?.008:.006),r*.38,r*.43,.001,x],
+        ...(style?[[l+.004,r*.84,r*.84,.001,x,.96]]:[]),[l,r,r,.001,x,style?.91:.86],
         [l*.7,.92*r,.94*r,.001,x],[l*.24,r,1.1*r,0,x],
         [0,r*1.04,r*1.14,0,x,.94],[-.01,r*.82,r*.88,0,x,.78]],9);
     });
     g.joint((first?19:21)+j,b=>{
-      const y=l-.044;
+      const y=hinge-.044,l=2*length-hinge;
       skin(b,i,[[y+l,r*.19,r*.19,.012,x],[y+l*.92,r*.68,r*.65,.011,x],
         [y+l*.75,r*.79,r*.83,.008,x],[y+l*.47,r*.85,r*.88,.004,x,.95],
         [y+.005,r*.85,r*.87,.001,x,.94],[y,r,r,.001,x,.86],[y-.008,r*.54,r*.47,0,x]],9);
-      b.at(x*(petite(i)?.91:1),y+l*.743,.0007,0,c=>c.oval(0,0,0,r*.59,.008,.0019,'#deb4a8',8,5),.32);
+      b.at(x*(petite(i)?.91:1),y+l*.743,.0007,0,c=>c.oval(0,0,0,r*.59,.008,.0019,style?'#eab6b2':'#deb4a8',8,5),.32);
     });
   }
 }

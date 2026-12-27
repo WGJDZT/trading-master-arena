@@ -10,7 +10,7 @@ import {conversation} from './office-speech.js';
 
 const allowed={
   light:['auto','day','night'], quality:['auto','high','low'], tags:['name','day','off'], motion:['walk','instant'],
-  voice:['off','local']
+  voice:['off','local'],team:['studio','mixed']
 };
 const readPref=key=>{try{return JSON.parse(localStorage.getItem('office.'+key));}catch{return null;}};
 function savePref(key,value) {
@@ -399,7 +399,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
       };
       await pause();
       engine=renderer(canvas,s.quality);
-      const created=await scene(engine,pause);
+      const created=await scene(engine,pause,s.team);
       if(dead || current!==generation) {created.dispose();return;}
       art=created;art.feed(d);
       s.flat=false;flat.hidden=true;canvas.hidden=false;
@@ -409,6 +409,24 @@ export function mount(root,{target,memory,readJson,refresh}) {
       shortcuts();banner();visitProgress();wake();
     } catch(err) {
       if(!dead && current===generation)flatMode(err);
+    }
+  }
+  let teamChange=0;
+  async function changeTeam(value) {
+    if(!ready || (s.pendingTeam||s.team)===value)return;
+    const current=art,request=++teamChange;
+    s.pendingTeam=value;renderPanel();
+    try {
+      if(current && !await current.changeTeam(value))return;
+      if(dead || current!==art || request!==teamChange)return;
+      s.team=value;savePref('team',value);
+    } catch {
+      if(!dead && current===art && request===teamChange)toast('造型加载失败，已保留原阵容');
+    } finally {
+      if(request===teamChange){
+        s.pendingTeam=null;
+        if(!dead){renderPanel();wake();}
+      }
     }
   }
   function cameraMode(map=false) {
@@ -526,6 +544,7 @@ export function mount(root,{target,memory,readJson,refresh}) {
     else if (t.set) {
       const k=b.parentNode.dataset.option;
       if (allowed[k]?.includes(t.set)) {
+        if(k==='team'){changeTeam(t.set);return;}
         s[k]=t.set;
         if(k==='quality') {layout=true;perf=1;stable=sampleMs=samples=0;}
         if(k==='voice' && t.set==='local' && !speech.available())toast('未找到本机中文语音，将继续显示字幕');

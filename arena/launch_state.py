@@ -27,7 +27,7 @@ def engine_revision(root: Path = ROOT, *, validate=False) -> str:
 
 def web_revision(root: Path = ROOT) -> str:
     return _digest((p for p in (root / "web").iterdir()
-                    if p.suffix in {".js", ".css", ".html"} and p.is_file()), root)
+                    if p.suffix in {".js", ".css", ".html", ".webp"} and p.is_file()), root)
 
 
 class LaunchState:

@@ -143,6 +143,8 @@ export class Mesh {
   }
   oval(x,y,z,rx,ry,rz,color,m=12,n=8,mat=0) {
     const base=this.count,c=rgb(color);
+    // 人物上的耳饰和指甲也复用远景索引。这里的纬线从下往上，绕序与放样曲面相反。
+    if(this.part)(this.rings??=[]).push({base,first:this.indices.length,h:n+1,w:m,count:m,reverse:true});
     for (let j=0;j<=n;j++) {
       const lat=(j/n-.5)*Math.PI, s=Math.sin(lat), r=Math.cos(lat);
       for (let i=0;i<m;i++) {

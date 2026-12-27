@@ -35,15 +35,19 @@ export function distantIndices(g) {
   if(!g.rings)return [];
   const coarse=[];
   let cursor=0;
-  for(const {base,first,h,w,count} of g.rings){
+  for(const {base,first,h,w,count,reverse} of g.rings){
     while(cursor<first)coarse.push(g.indices[cursor++]);
     // 远处的高密度头模保留鼻尖中线和嘴唇接缝，按更大的步长连接。
-    const dx=w>=64?4:w>=15?3:2,dy=w>=64 && h>18?3:h>8?2:1;
+    const joint=(g.coords[base*12+11]>>4)-1;
+    const small=joint>=13 && w<15;
+    const dx=w>=48?4:w>=15 || small?3:2;
+    const dy=w>=18 && h>18?3:h>8 || small || reverse?2:1;
     for(let y=0;y<h-1;y+=dy){
       const row=base+y*w,next=base+Math.min(y+dy,h-1)*w;
       for(let x=0;x<count;x+=dx){
         const right=Math.min(x+dx,count)%w;
-        coarse.push(row+x,next+x,next+right,next+right,row+right,row+x);
+        if(reverse)coarse.push(row+x,row+right,next+right,next+right,next+x,row+x);
+        else coarse.push(row+x,next+x,next+right,next+right,row+right,row+x);
       }
     }
     cursor=first+(h-1)*count*6;

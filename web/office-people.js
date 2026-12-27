@@ -1,5 +1,6 @@
 /* 同一副关节驱动员工与老板。每人一个网格，交易和汇报时只更新姿势及表情。 */
-import {pose,JOINTS} from './office-model.js';
+import {modelFor,styleOf} from './office-styles.js';
+import {pose,JOINTS,rgb} from './office-model.js';
 import {head,facialFeatures} from './office-faces.js';
 import {wardrobe} from './office-wardrobe.js';
 import {puppeteer,walkCycle} from './office-motion.js';
@@ -7,15 +8,19 @@ import {puppeteer,walkCycle} from './office-motion.js';
 export {jackets} from './office-wardrobe.js';
 
 function figure(engine,i) {
+  const style=styleOf(i);
   const bones=new Float32Array(JOINTS*16),expression=new Float32Array(4);
   return engine.build(g=>{
     g.joint(1,b=>head(b,i));
     wardrobe(g,i);
-  },{bones,expression,features:facialFeatures(i),sway:new Float32Array(2),shadow:false});
+  },{bones,expression,modelIndex:i,pigment:style?rgb(style.hair):null,
+    features:facialFeatures(i),sway:new Float32Array(2),shadow:false});
 }
 
-export function staff(engine,i) {
-  return puppeteer(figure(engine,i),i);
+export function staff(engine,i,team='studio') {
+  const group=figure(engine,modelFor(i,team));
+  group.shown=false;
+  return puppeteer(group,i);
 }
 
 export function chairman(engine) {

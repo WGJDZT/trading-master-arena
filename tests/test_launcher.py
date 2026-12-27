@@ -36,6 +36,21 @@ class LaunchTests(unittest.TestCase):
         with self.assertRaises(SyntaxError):
             engine_revision(self.root, validate=True)
 
+    def test_office_material_refresh(self):
+        from arena.server import FILES
+        self.assertIn("/office-styles.js", FILES)
+        for name in ("cast", "outfits", "muse", "fashion"):
+            sheet = f"office-{name}.webp"
+            self.assertEqual(FILES["/" + sheet], (sheet, "image/webp"))
+        path = self.root / "web/office-muse.webp"
+        path.write_bytes(b"version-one")
+        code, web = engine_revision(self.root), web_revision(self.root)
+        path.touch()
+        self.assertEqual(web_revision(self.root), web)
+        path.write_bytes(b"version-two")
+        self.assertNotEqual(web_revision(self.root), web)
+        self.assertEqual(engine_revision(self.root), code)
+
     def test_ping_uses_memory_and_checks_new_page_after_close(self):
         with patch("arena.launch_state.engine_revision", return_value="code") as backend, \
              patch("arena.launch_state.web_revision", side_effect=["a", "b"]) as web:

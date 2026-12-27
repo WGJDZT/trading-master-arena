@@ -11,7 +11,8 @@ const upper=.344,fore=.313,thigh=.475,shin=.475;
 function rig(group,i) {
   const part=Array.from({length:JOINTS},(_,j)=>group.bones.subarray(j*16,(j+1)*16));
   const m=new Float32Array(16);
-  const width=shoulder(i),height=collar(i);
+  const model=group.modelIndex??i;
+  const width=shoulder(model),height=collar(model);
   const child=(to,root,x,y,z,yaw,pitch,roll)=>{
     pose(x,y,z,yaw,pitch,roll,m);
     mul(root,m,part[to]);
