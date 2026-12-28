@@ -69,15 +69,6 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/reviews.css": ("reviews.css", "text/css; charset=utf-8"),
          "/weekly.js": ("weekly.js", "application/javascript; charset=utf-8"),
          "/weekly.css": ("weekly.css", "text/css; charset=utf-8"),
-         "/office.css": ("office.css", "text/css; charset=utf-8"),
-         "/office-cast.webp": ("office-cast.webp", "image/webp"),
-         "/office-outfits.webp": ("office-outfits.webp", "image/webp"),
-         "/office-muse.webp": ("office-muse.webp", "image/webp"),
-         "/office-fashion.webp": ("office-fashion.webp", "image/webp"),
-         **{f"/office{part}.js": (f"office{part}.js", "application/javascript; charset=utf-8")
-            for part in ("", "-art", "-data", "-displays", "-floor", "-map", "-model", "-people",
-                         "-motion", "-personality", "-play", "-render", "-speech", "-ui",
-                         "-faces", "-styles", "-surface", "-wardrobe")},
          "/candidate.js": ("candidate.js", "application/javascript; charset=utf-8"),
          "/candidate.css": ("candidate.css", "text/css; charset=utf-8"),
          "/replays.css": ("replays.css", "text/css; charset=utf-8"),
@@ -150,8 +141,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime)
         if status != 304:
             self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "private, no-cache" if mime == "image/webp" and status in (200, 304)
-                         else "no-store")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         for k, v in (extra or {}).items():
@@ -276,12 +266,6 @@ class Handler(BaseHTTPRequestHandler):
                 if not f.exists():
                     return self.reply(b"", mime, 404)
                 content = f.read_bytes()
-                if mime == "image/webp":
-                    # 本地人物图集已经压缩过。名册与 3D 共用图片，变更后立即取新版本。
-                    tag = etag_for(content)
-                    if self.headers.get("If-None-Match") == tag:
-                        return self.reply(b"", mime, 304, {"ETag": tag})
-                    return self.reply(content, mime, extra={"ETag": tag})
                 if path == "/":
                     content = self.server.launch.html(content)
                 return self.payload(content, mime, conditional=False)
