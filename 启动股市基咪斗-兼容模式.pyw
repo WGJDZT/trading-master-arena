@@ -19,7 +19,7 @@ def launch():
         if current:
             state = app._get(app.STATE)
             if current["version"] == app.VERSION and app._same_engine(state.get("revision"), revision):
-                app._get(app.STATE, check=True)
+                app.wake_if_needed(app._get(app.STATE, check=True))
                 return
 
         python = Path(sys.executable).with_name("python.exe")
@@ -36,8 +36,10 @@ def launch():
         # 复用启动器的 CREATE_NO_WINDOW 路径，不借用可能仍绑定 pythonw.exe 的登录任务。
         app._start(python, scheduled=False)
         health = app._wait(app._health, 120, "后台尚未响应，请检查运行日志。")
-        if health["version"] != app.VERSION or app._get(app.STATE).get("revision") != revision:
+        active = app._get(app.STATE)
+        if health["version"] != app.VERSION or active.get("revision") != revision:
             raise RuntimeError("运行中的版本与本目录不一致，请检查更新文件。")
+        app.wake_if_needed(active)
 
 
 def main():

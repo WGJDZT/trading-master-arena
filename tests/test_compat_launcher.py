@@ -53,6 +53,16 @@ class CompatibilityLauncherTests(unittest.TestCase):
             start.assert_not_called()
         self.assertFalse((self.data / "stop.request").exists())
 
+    def test_manual_launch_wakes_cold_or_existing_service_after_validation(self):
+        state = {"revision": "active", "power": {"mode": "standby"}}
+        for current in (None, self.live):
+            with patch.object(launcher, "_health", side_effect=[current, self.live]), \
+                 patch.object(launcher, "_get", return_value=state), \
+                 patch.object(launcher, "_preflight"), patch.object(launcher, "_start"), \
+                 patch.object(launcher, "wake_if_needed") as wake:
+                self.assertEqual(self.main(), 0)
+                wake.assert_called_once_with(state)
+
     def test_missing_interpreter_or_failed_preflight_preserves_running_service(self):
         with patch.object(launcher, "_health", return_value={"version": "old"}), \
              patch.object(launcher, "_get", return_value={}), \
