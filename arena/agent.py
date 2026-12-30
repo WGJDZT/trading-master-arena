@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from . import clock, databank, market, replays, reporting, sizing, sizing_signal, store, universe
+from . import clock, databank, market, replays, reporting, sizing, sizing_signal, standby, store, universe
 from .config import (AgentSpec, CLOSE_SETTLE, FOCUS_TOP, HEARTBEAT_SECONDS, LOT,
                      MARKET_ETF, MAX_POSITIONS, MORNING, REVIEW_ENABLED, REVIEW_MINUTE,
                      STOCK_POOL, TICK_SECONDS)
@@ -323,12 +323,12 @@ class Agent:
             except Exception as exc:
                 self._record_failure(exc)
                 return
-            while not self.shutdown.is_set():
+            while standby.working(self.shutdown, "agent"):
                 started = time.monotonic()
                 self._cycle()
                 self.last_cycle_at = time.monotonic()
                 wait = max(0.2, TICK_SECONDS - (time.monotonic() - started))
-                self.shutdown.wait(wait)
+                standby.rest(self.shutdown, wait)
             with self.db:
                 store.save(self.db, self.account)
         finally:
@@ -435,6 +435,12 @@ class Agent:
         m = clock.minute(now)
         is_day, source = self._calendar()
 
+        # 收盘日结已落账后，定时复盘直接使用现有账本，无须重新拉行情或扫描股票池。
+        if (getattr(self.shutdown, "mode", None) == "standby" and m >= REVIEW_MINUTE
+                and is_day and store.meta(self.db, "settled") == day):
+            if REVIEW_ENABLED and store.meta(self.db, "reviewed") != day:
+                self._review(day)
+            return
         frame = self._frame(now)
         frame_version = self.quotes.version()
         self.frame_size = len(frame)

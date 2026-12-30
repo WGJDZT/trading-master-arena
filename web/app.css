@@ -55,6 +55,10 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
 .brand-txt b{display:block;font-size:1.125rem;letter-spacing:.5px;line-height:1.2}
 .brand-txt small{display:block;color:var(--dim);font:0.8125rem/1.5 var(--mono);letter-spacing:1.1px}
 .phase-wrap{display:flex;flex-direction:column;gap:5px;min-width:230px}
+.phase-row{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px}
+#sleepNow{color:#8fe9d8;background:#153532;border:1px solid #286763;border-radius:8px;font:inherit;font-size:.875rem;padding:4px 9px;white-space:nowrap;cursor:pointer}
+#sleepNow:hover,#sleepNow:focus-visible{background:#21504c;color:white}
+@media(max-width:640px){.phase-row{justify-content:flex-end}#sleepNow{font-size:13px;padding:4px 6px}}
 .phase-pill{display:inline-flex;align-items:center;gap:7px;width:fit-content;
   padding:4px 11px;border-radius:20px;background:rgba(34,211,238,.1);color:var(--cyan);
   border:1px solid rgba(34,211,238,.25);font-size:0.9375rem;font-weight:600}

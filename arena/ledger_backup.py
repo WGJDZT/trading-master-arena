@@ -11,7 +11,7 @@ import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from . import clock, config, store
+from . import clock, config, standby, store
 
 
 OUTPUT = config.ROOT / "账本备份"
@@ -175,7 +175,7 @@ def keeper(shutdown, master):
         master.diag["ledger_backup"] = result
 
     completed = ""
-    while not shutdown.is_set():
+    while standby.working(shutdown, "backup"):
         now = clock.clock()
         if now.date().isoformat() != completed:
             try:

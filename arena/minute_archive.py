@@ -10,7 +10,7 @@ from contextlib import closing, contextmanager
 from datetime import date
 from threading import Lock
 
-from . import clock, opening, store
+from . import clock, opening, standby, store
 from .config import QUANT_DIR
 
 DB = QUANT_DIR / "minutes.sqlite3"
@@ -361,7 +361,7 @@ def keeper(shutdown, cache, agents) -> None:
     sampler = _Sampler()
     saved = None
     cleaned = None
-    while not shutdown.is_set():
+    while standby.working(shutdown, "archive"):
         now = clock.clock()
         try:
             sampler.capture(now, cache.published_frame())

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090f1a">
+<title>待机 · 股市基咪斗</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:28px;color:#edf6ff;
+ background:radial-gradient(ellipse at 68% 25%,#12243b 0,transparent 58%),#090f1a;
+ font:16px/1.6 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(100%,850px);min-width:0}
+header,footer,.state,.brand,button{display:flex;align-items:center}
+header,footer{justify-content:space-between;gap:12px;flex-wrap:wrap;padding:0 4px}
+.brand{font-size:20px;gap:12px;font-weight:700;letter-spacing:1px}
+.brand b{background:linear-gradient(140deg,#95f4de,#5cb6da);color:#0a2531;
+ width:36px;height:36px;display:grid;place-items:center;font-size:20px;border-radius:11px}
+.state{gap:8px;color:#8ee3d2;font-size:15px}
+.state i{width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 0 4px #70dbc914}
+section{position:relative;isolation:isolate;overflow:hidden;margin:23px 0 18px;border-radius:24px;
+ border:1px solid #2a4158;background:linear-gradient(108deg,#121f32 16%,#12253c 58%,#15334b);
+ box-shadow:0 20px 80px #0003;padding:clamp(32px,5.6vw,58px)}
+.art{position:absolute;right:0;top:0;width:52%;height:100%;z-index:-1}
+h1{font-size:clamp(36px,5.8vw,52px);letter-spacing:.01em;line-height:1.25;margin:0 0 14px}
+p{margin:0;color:#b9cce0}
+.schedule{border-left:2px solid #5abcb7;padding:1px 0 2px 15px;margin:36px 0 33px}
+.schedule span{display:block;font-size:14px;color:#9ab5cb;margin-bottom:4px}
+.schedule strong{font-size:22px;white-space:nowrap}
+button{background:#88ead3;color:#0a282e;border:0;border-radius:12px;min-height:50px;font:inherit;
+ padding:0 24px;gap:10px;font-weight:700;cursor:pointer}
+button:hover{background:#abfae8}button:focus-visible{outline:3px solid white;outline-offset:5px}
+button:disabled{opacity:.7;cursor:wait}
+#hint{margin-top:15px;font-size:14px;color:#9db8cf}
+footer{font-size:14px;color:#97acc2}
+@media(max-width:720px){
+ body{padding:18px}.brand{font-size:18px}.state{font-size:14px}
+ section{padding:34px 26px}.art{opacity:.52;width:54%;right:-12%}
+ .schedule strong{font-size:19px}p{max-width:78%}
+}
+@media(max-width:500px){
+ section{padding:32px 21px 28px;margin:18px 0}p{max-width:100%;font-size:15px}
+ .art{width:55%;height:45%;top:-5%;right:-6%;opacity:.55}
+ .schedule{margin:30px 0}.schedule strong{font-size:17px}
+ button{justify-content:center;width:100%}footer{gap:4px}#hint{font-size:13px}
+}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><b>策</b>股市基咪斗</div><div class="state"><i></i><span id="badge">低功耗模式</span></div></header>
+<section aria-live="polite">
+<svg class="art" viewBox="0 0 430 425" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+ <defs>
+  <radialGradient id="sky"><stop stop-color="#54ded3" stop-opacity=".24"/><stop offset="1" stop-color="#52a2cb" stop-opacity="0"/></radialGradient>
+  <linearGradient id="moon" x2=".7" y2="1"><stop stop-color="#edf8ff"/><stop offset="1" stop-color="#7ecdd3"/></linearGradient>
+  <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".45" stop-color="white"/></linearGradient>
+  <mask id="night"><rect width="430" height="425" fill="url(#fade)"/></mask>
+  <pattern id="grid" width="43" height="43" patternUnits="userSpaceOnUse"><path d="M43 0H0V43" fill="none" stroke="#97c7e0" opacity=".18"/></pattern>
+  <path id="spark" d="M0-7Q1 0 6 0Q1 1 0 7Q-1 1-6 0Q-1 0 0-7" fill="#beefee"/>
+ </defs>
+ <g mask="url(#night)">
+  <rect width="430" height="425" fill="url(#grid)"/>
+  <circle cx="258" cy="165" r="210" fill="url(#sky)"/>
+  <g stroke="#78bfc6" stroke-opacity=".19" fill="none">
+   <circle cx="258" cy="163" r="113"/><circle cx="258" cy="163" r="148" stroke-dasharray="2 8"/>
+  </g>
+  <path d="M259 96a68 68 0 1 0 67 82A62 62 0 0 1 259 96Z" fill="url(#moon)"/>
+  <use href="#spark" x="316" y="106"/><use href="#spark" x="158" y="148"/><use href="#spark" x="376" y="217"/>
+  <g fill="#acdcd9"><circle cx="230" cy="53" r="2"/><circle cx="285" cy="134" r="2.5"/><circle cx="342" cy="92" r="1.5"/></g>
+  <path d="M0 321L72 298L92 320L132 302L164 310L202 279L238 301L300 260L343 277L398 244L430 254V425H0Z" fill="#123049"/>
+  <path d="M0 381L45 356L73 365L123 324L155 340L206 315L251 328L285 305L337 320L376 290L430 303V425H0Z" fill="#0d2136"/>
+  <g fill="none" stroke="#5cbbb6" stroke-width="1.6" opacity=".72">
+   <path d="M22 372L80 366L131 344L175 351L222 323L269 334L322 305L375 314L438 282"/>
+   <circle cx="322" cy="305" r="4.5" fill="#7bd8c6"/>
+  </g>
+ </g>
+</svg>
+<h1 id="title">已进入待机</h1>
+<p id="detail">行情和选股已暂停，随时可以打开看板。</p>
+<div class="schedule"><span id="nextLabel">下次自动启动 · 北京时间</span><strong id="next">工作日 09:00</strong></div>
+<button id="wake" type="button"><svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><path fill="currentColor" d="M2 2Q2 0 4 1L15 8Q16 9 15 10L4 17Q2 18 2 16Z"/></svg><span>立即启动</span></button>
+<p id="hint">手动启动后，连续 30 分钟无操作会自动待机。</p>
+</section>
+<footer><span>自动运行　周一至周五 09:00 – 15:00</span><span>收盘结算、复盘和备份按时执行</span></footer>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const wake = el('wake');
+const fmt = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',weekday:'long'});
+let timer, request, navigating = false;
+function schedule(delay, wait=false) {
+  clearTimeout(timer);
+  if (!document.hidden && !navigating) timer = setTimeout(() => check(false,wait),delay);
+}
+async function check(manual,wait=false) {
+  if (navigating || (!manual && (document.hidden || request))) return;
+  clearTimeout(timer);
+  request?.abort();
+  const ctrl = request = new AbortController();
+  const timeout = setTimeout(() => ctrl.abort(),wait ? 32000 : 5000);
+  if (manual) { wake.disabled = true; el('hint').textContent = '正在唤醒后台…'; }
+  try {
+    const res = await fetch(manual ? '/api/power' : '/api/launch-state'+(wait ? '?wait=1' : ''),
+      {cache:'no-store',signal:ctrl.signal,headers:wait ? {'X-Arena-Idle':'wait'} : {},...(manual ? {method:'POST',
+       headers:{'Content-Type':'application/json','X-Arena-Power':'manual'},body:'{"action":"wake"}'} : {})});
+    if (!res.ok) throw Error();
+    const obj = await res.json();
+    if (ctrl !== request) return;
+    const status = manual ? obj : obj.power;
+    if (!status || ['manual','auto'].includes(status.mode)) {
+      navigating = true;
+      location.reload();
+      return;
+    }
+    const starting = status.mode === 'starting';
+    wake.disabled = starting;
+    el('badge').textContent = starting ? '正在启动' : '低功耗模式';
+    el('title').textContent = starting ? '正在唤醒' : '已进入待机';
+    el('detail').textContent = starting ? '正在连接个体，完成后自动打开看板。' :
+      status.closing ? '正在处理盘后收尾，常规看盘已暂停。' : '行情和选股已暂停，随时可以打开看板。';
+    el('next').textContent = fmt.format(new Date(status.next_start*1000)).replace('星期',' 星期') + '　09:00';
+    el('hint').textContent = starting ? '无需重复点击。' : '手动启动后，连续 30 分钟无操作会自动待机。';
+    wake.querySelector('span').textContent = starting ? '正在启动' : '立即启动';
+    schedule(starting ? 650 : 300, !starting);
+  } catch {
+    if (ctrl !== request) return;
+    el('hint').textContent = '本机服务暂未响应，将自动重试。';
+    wake.disabled = false;
+    wake.querySelector('span').textContent = '重新启动';
+    schedule(5000);
+  } finally {
+    clearTimeout(timeout);
+    if (request === ctrl) request = null;
+  }
+}
+wake.addEventListener('click',()=>check(true));
+document.addEventListener('visibilitychange',()=>{
+  if (!document.hidden) return check(false);
+  clearTimeout(timer);
+  if (!wake.disabled) { request?.abort(); request = null; }
+});
+check(false);
+</script>
+</body>
+</html>

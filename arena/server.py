@@ -1,7 +1,7 @@
 """股市基咪斗上位机本地服务。只读交易数据，允许从本机页面唤起独立盯盘窗口。
 
-不提供任何启停个体的接口——引擎随程序启动、随交易日历自动进出时段。
-维护动作仅含「账本核对」这类只读诊断。盯盘窗口没有交易权限。
+本机入口可以唤醒或结束非交易时段的手动会话。不能单独启停个体，
+交易仍由交易日历和原策略决定。盯盘窗口没有交易权限。
 """
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def stable_json(obj) -> bytes:
     return json.dumps(strip(obj), ensure_ascii=False, allow_nan=False,
                       separators=(",", ":")).encode("utf-8")
 
-from . import trade_points, watch_launch
+from . import standby, trade_points, watch_launch
 from .watch_board import WatchBoard
 from .dashboard import Dashboard
 from .launch_state import LaunchState
@@ -90,6 +90,7 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, master: Master, port: int = PORT):
         self.master = master
+        self.schedule = getattr(master, "schedule", None)
         self.launch = LaunchState()
         self.watch = WatchBoard(master)
         self.review_pages = ReviewPages(master)
@@ -252,6 +253,42 @@ class Handler(BaseHTTPRequestHandler):
             return
         return self._json(dict(error="not_found"), 404)
 
+    def _power(self):
+        schedule = getattr(self.server, "schedule", None)
+        if schedule is None:
+            return None
+        state = schedule.status()
+        master = self.server.master
+        # 初次初始化和跨日恢复期间，不把老持仓或空排名当成刚获取的快照。
+        if (state["mode"] != "standby" and time.monotonic() - schedule.resumed < 30 and
+                (master.last_watch_at < schedule.resumed or
+                 any(a.last_cycle_at < schedule.resumed for a in master.agents))):
+            state["mode"] = "starting"
+        return state
+
+    def _standby(self, path, q, power):
+        if path == "/":
+            return self.reply((WEB / "standby.html").read_bytes(), "text/html; charset=utf-8",
+                              extra={"X-Frame-Options": "DENY"})
+        if path == "/health":
+            return self._json(dict(service="trading-master", version=VERSION, ok=True,
+                                   state=power["mode"], power=power, agents=0, ready=False,
+                                   phase="待机" if power["mode"] == "standby" else "启动中",
+                                   issues={}, pending=[]))
+        if path == "/api/watch":
+            agents = [dict(id=a.spec.id, name=a.spec.name) for a in self.server.master.agents]
+            key = (q.get("agent") or [""])[0]
+            if not any(a["id"] == key for a in agents):
+                return self._json(dict(error="invalid_watch"), 400)
+            return self._json(dict(mode=power["mode"], agent=key, agents=agents,
+                                   phase="待机" if power["mode"] == "standby" else "启动中",
+                                   reason="工作日 09:00 自动启动" if power["mode"] == "standby" else "正在连接",
+                                   now=power["now"], next_start=power["next_start"], pin=None,
+                                   entry=None, exits=[], fills=[], events=[]))
+        if path.startswith("/api/"):
+            return self._json(dict(error=power["mode"]), 503)
+        return self.reply(b"", "text/plain", 404)
+
     def do_GET(self):
         started = time.monotonic()
         path = ""
@@ -260,6 +297,19 @@ class Handler(BaseHTTPRequestHandler):
             path, q = u.path, parse_qs(u.query)
             if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
                 self.close_connection = True
+            power = self._power()
+            if path == "/api/launch-state":
+                if (power and power["mode"] == "standby" and q.get("wait") == ["1"]
+                        and self.headers.get("X-Arena-Idle") == "wait"):
+                    self.server.schedule.wait_for_wake()
+                    power = self._power()
+                state = self.server.launch.status(
+                    page=q.get("page") == ["1"], check=self.headers.get("X-Arena-Launcher") == "check")
+                if power:
+                    state["power"] = power
+                return self._json(state)
+            if power and power["mode"] in ("standby", "starting"):
+                return self._standby(path, q, power)
             if path in FILES:
                 name, mime = FILES[path]
                 f = WEB / name
@@ -270,12 +320,11 @@ class Handler(BaseHTTPRequestHandler):
                     content = self.server.launch.html(content)
                 return self.payload(content, mime, conditional=False)
             m = self.server.master
-            if path == "/api/launch-state":
-                return self._json(self.server.launch.status(
-                    page=q.get("page") == ["1"],
-                    check=self.headers.get("X-Arena-Launcher") == "check"))
             if path == "/health":
-                return self._json(m.health())
+                health = m.health()
+                if power:
+                    health["power"] = power
+                return self._json(health)
             if path == "/api/status":
                 return self._json(m.brief_status())
             if path == "/api/watch/settings":
@@ -430,7 +479,7 @@ class Handler(BaseHTTPRequestHandler):
                 route = "/api/agent" if path.startswith("/api/agent/") else path[:70]
                 with self.server.timings_lock:
                     self.server.timings.append((route, round(seconds*1000, 1)))
-            if seconds >= 2:
+            if seconds >= 2 and path != "/api/launch-state":
                 logging.warning("slow HTTP GET %.100s %.2fs", path, seconds)
 
     def do_POST(self):
@@ -442,6 +491,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(dict(error="bad_request"), 400)
             body = self.rfile.read(length) if length else b"{}"
             payload = json.loads(body or b"{}")
+            if u.path == "/api/power" and getattr(self.server, "schedule", None) is not None:
+                if not standby.trusted(self.headers, self.server.server_port):
+                    return self._json(dict(error="local_only"), 403)
+                if (not isinstance(payload, dict) or set(payload) != {"action"}
+                        or payload["action"] not in ("wake", "activity", "sleep")):
+                    return self._json(dict(error="bad_request"), 400)
+                mode = self.server.schedule.refresh(payload["action"])
+                if mode == "auto" and payload["action"] == "sleep":
+                    return self._json(dict(error="automatic_hours"), 409)
+                return self._json(self._power())
+            power = self._power()
+            if power and power["mode"] in ("standby", "starting"):
+                return self._json(dict(error=power["mode"]), 503)
             if u.path == "/api/watch/open":
                 if not watch_launch.trusted_request(self.headers, self.server.server_port):
                     return self._json(dict(error="local_only"), 403)

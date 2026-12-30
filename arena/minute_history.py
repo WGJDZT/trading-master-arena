@@ -8,7 +8,7 @@ import threading
 from contextlib import closing
 from datetime import timedelta
 
-from . import clock, databank, minute_archive, minute_sources, store
+from . import clock, databank, minute_archive, minute_sources, standby, store
 
 log = logging.getLogger("intraday")
 _WINDOW = timedelta(days=8)
@@ -103,7 +103,7 @@ def backfill(paths, today, shutdown=None):
 def keeper(shutdown, agents):
     """收盘后及次日开盘前补录，和交易、日线、HTTP 请求各自独立。"""
     last = None
-    while not shutdown.wait(30):
+    while not shutdown.wait(30) and standby.working(shutdown, "history"):
         try:
             now = clock.clock()
             m = clock.minute(now)

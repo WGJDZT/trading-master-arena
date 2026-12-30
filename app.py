@@ -1,6 +1,6 @@
 """股市基咪斗 · 多主体策略竞技场 —— 主入口。
 
-启动即自动运行：无需人为启停，随交易日历自动进入/退出交易时段。
+后台在北京时间周一至周五 09:00–15:00 自动运行，其余时间待机，可主动唤醒。
 主体看板默认 http://127.0.0.1:8788/ 。
 
 用法：
@@ -23,7 +23,7 @@ import webbrowser
 from contextlib import closing, contextmanager
 from urllib.request import getproxies
 
-from arena import clock, databank, minute_archive, minute_history, opening, store, universe
+from arena import clock, databank, minute_archive, minute_history, opening, standby, store, universe
 from arena.agent import Agent
 from arena.config import CLOSE_SETTLE, DATA, URL, ensure_dirs, load_specs
 from arena.market import QuoteCache
@@ -108,7 +108,7 @@ def supervise(master: Master, cache: QuoteCache, shutdown: threading.Event,
     cooldown: dict[str, float] = {}
     checked_day = ""
     known_closure = ""
-    while not shutdown.is_set():
+    while standby.working(shutdown, "guard"):
         try:
             alive = 0
             for sid, (agent, thread) in list(workers.items()):
@@ -137,7 +137,8 @@ def supervise(master: Master, cache: QuoteCache, shutdown: threading.Event,
             now = clock.clock()
             day = now.date().isoformat()
             is_day, _ = clock.calendar_day(now.date())
-            current = master.readiness(now, is_day)["issues"]
+            current = (previous_issues if getattr(shutdown, "mode", None) == "standby"
+                       else master.readiness(now, is_day)["issues"])
             for key, message in current.items():
                 if previous_issues.get(key) != message:
                     logging.warning("runtime %s: %s", key, message)
@@ -160,12 +161,13 @@ def supervise(master: Master, cache: QuoteCache, shutdown: threading.Event,
                 logging.info("auto ledger check: %s/%s", res["ok"], res["checked"])
         except Exception:
             logging.exception("watchdog cycle failed")
-        shutdown.wait(interval)
+        standby.rest(shutdown, interval)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="股市基咪斗 · 多主体策略竞技场")
-    ap.add_argument("--background", action="store_true", help="不开浏览器")
+    ap.add_argument("--background", action="store_true", help="按工作日时段运行，不开浏览器")
+    ap.add_argument("--manual", action="store_true", help="即使不在自动时段也手动唤醒")
     ap.add_argument("--check", action="store_true", help="只读核对所有个体账本")
     ap.add_argument("--stop", action="store_true", help="通知本机引擎保存账本并正常退出")
     ap.add_argument("--universe", action="store_true", help="手动刷新全市场标的池")
@@ -190,6 +192,12 @@ def main() -> None:
     ensure_dirs()
     with instance_lock(DATA / "service.lock") as acquired:
         if not acquired:
+            if args.manual or not args.background:
+                from arena import launcher
+                if launcher._health():
+                    launcher.wake_if_needed(launcher._get(launcher.STATE))
+                    if not args.background:
+                        webbrowser.open(URL)
             print("股市基咪斗已运行，跳过重复启动。")
             return
         setup_logging()
@@ -205,22 +213,17 @@ def main() -> None:
 
 def run(args) -> None:
 
-    # 全市场标的池：主体单点日更，原地注入 config.STOCK_POOL
-    u = universe.install(cached_first=True)
-    logging.info("universe ready: %d stocks + %d ETFs (%s)",
-                 u["count"], u["etf"], u["source"])
-
     if args.bars:
         import arena.config as cfg
         cfg.BARS_COVERAGE = args.bars
         databank.BARS_COVERAGE = args.bars
 
     specs = load_specs()
-    shutdown = threading.Event()
+    shutdown = standby.Schedule(manual=args.manual or not args.background)
     cache = QuoteCache()
-    cache.opening = opening.load(clock.clock())
     agents = [Agent(s, cache, shutdown) for s in specs if s.enabled]
     master = Master(agents, cache, started=time.time())
+    master.schedule = shutdown
 
     def extra_codes() -> list[str]:
         """日线必含：ETF 池 + 所有个体持仓 + 策略限定 universe。"""
@@ -261,6 +264,26 @@ def run(args) -> None:
 
     with Server(master) as server:
         threading.Thread(target=serve_http, name="http", daemon=True).start()
+        # 冷启动先提供轻量入口。只有到点、明确唤醒或当日有收尾工作才打开交易账本。
+        u_ready = False
+        try:
+            while shutdown.mode == "standby" and not shutdown.jobs:
+                if STOP_FILE.exists():
+                    STOP_FILE.unlink(missing_ok=True)
+                    return
+                shutdown.wait(1)
+                shutdown.refresh()
+            u = universe.install(cached_first=True)
+            cache.opening = opening.load(clock.clock())
+            u_ready = True
+            logging.info("universe ready: %d stocks + %d ETFs (%s)",
+                         u["count"], u["etf"], u["source"])
+        except KeyboardInterrupt:
+            return
+        finally:
+            if not u_ready:
+                shutdown.set()
+                server.shutdown()
         # 维护线程：全市场标的池日更、公共日线日更（均为主体单点，个体只读）
         threading.Thread(target=universe.keeper, args=(shutdown,),
                          name="universe", daemon=True).start()
@@ -282,7 +305,7 @@ def run(args) -> None:
                                       name="greedy", daemon=True)
         simulation.start()
         # 在服务自身的只读线程预热首屏，不阻挡个体启动和行情拉取。
-        server.dashboard.warm = True
+        server.dashboard.warm = shutdown.mode != "standby"
         from arena import ledger_backup
         backups = threading.Thread(target=ledger_backup.keeper, args=(shutdown, master),
                                    name="ledger-backup", daemon=True)
@@ -300,6 +323,7 @@ def run(args) -> None:
             webbrowser.open(URL)
         try:
             while not shutdown.wait(1):
+                shutdown.refresh(diag=master.diag)
                 if STOP_FILE.exists():
                     STOP_FILE.unlink(missing_ok=True)
                     break

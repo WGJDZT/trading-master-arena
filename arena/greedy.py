@@ -9,7 +9,7 @@ from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 
-from . import clock, config, replays, reporting, store
+from . import clock, config, replays, reporting, standby, store
 from .greedy_book import INITIAL, commit, restore
 from .greedy_exit import exit_signal
 from .greedy_rank import rank_today, temperature
@@ -279,7 +279,7 @@ def _run(shutdown, master, samples):
         try:
             with closing(store.connect(config.DATA / "greedy.sqlite3")) as db:
                 sim = Simulation(db)
-                while not shutdown.is_set():
+                while standby.working(shutdown, "greedy"):
                     now = clock.clock()
                     is_day, _ = clock.cached_calendar_day(now.date())
                     view = sim.tick(now, is_day, master.quote_cache.published_frame(), master.agents)

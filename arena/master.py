@@ -17,7 +17,7 @@ from .config import (BARS_COVERAGE, FOCUS_TOP, HEARTBEAT_SECONDS, INITIAL_CENTS,
                      LIMIT_BP, MAX_POSITIONS, STOCK_POOL, TICK_SECONDS, URL)
 from .strategies import describe, param_label
 
-VERSION = "1.37"
+VERSION = "1.38"
 REFRESH_MS = 4.0               # 上位机巡检间隔（秒），与 web/app.js 保持一致
 
 # 排名行只需要这些字段。v1.2 把 4 份「完整个体快照」塞进 rankings，
@@ -362,10 +362,12 @@ class Master:
     def readiness(self, now, is_day):
         """仅检查内存中的运行信号。异常只提示，不干预下单、持仓或线程。"""
         t = time.monotonic()
-        age = t - self.created_at
+        # 睡眠时间不算运行故障。恢复后须等个体和守护线程完成新一轮。
+        resumed = getattr(getattr(self, "schedule", None), "resumed", 0.0)
+        age = t - max(self.created_at, resumed)
         issues = {}
         wd = self.diag["watchdog"]
-        if t - (self.last_watch_at or self.created_at) > 60:
+        if t - max(self.last_watch_at or self.created_at, resumed) > 60:
             issues["watchdog"] = "守护巡检超过 60 秒未更新"
         if wd["total"] and wd["alive"] < wd["total"]:
             issues["workers"] = f'个体线程仅 {wd["alive"]}/{wd["total"]} 存活'
@@ -377,11 +379,11 @@ class Master:
             created = getattr(agent, "created_at", self.created_at)
             if agent.last_error:
                 errors.append(name)
-            if t - (last or created) > 90:
+            if t - max(last or created, resumed) > 90:
                 blocked.append(name)
-            elif not last:
+            elif not last or last < resumed:
                 pending.append(name)
-            elif is_day is not None and t - (heartbeat or created) > 90:
+            elif is_day is not None and t - max(heartbeat or created, resumed) > 90:
                 late.append(name)
         if errors:
             issues["errors"] = "当前异常 · " + "、".join(errors)
@@ -399,7 +401,8 @@ class Master:
             audit = self.diag["ledger_check"]
             if audit["ok"] != audit["checked"]:
                 issues["ledger"] = "账本自检未全部通过"
-        starting = bool(pending or not self.last_watch_at or is_day is None or (active and not wall))
+        starting = bool(pending or not self.last_watch_at or self.last_watch_at < resumed
+                        or is_day is None or (active and not wall))
         state = "degraded" if issues else "starting" if starting else "ready"
         return dict(state=state, ready=state == "ready", pending=pending, issues=issues)
 

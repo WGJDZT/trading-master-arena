@@ -2872,7 +2872,38 @@
   // 以当前 HTML 的标记为准，避免首次请求恰好跨过后台更新而漏掉刷新。
   function watchLaunch() {
     let baseline = document.documentElement.dataset.launch;
-    let pending, interval, reloading = false;
+    let pending, interval, reloading = false, manual = false, lastInput = 0;
+    const sleep = $('#sleepNow');
+    async function power(action) {
+      const res = await fetch('/api/power', {method:'POST', cache:'no-store',
+        headers:{'Content-Type':'application/json', 'X-Arena-Power':'manual'},
+        body:JSON.stringify({action})});
+      if (!res.ok) throw Error();
+      return res.json();
+    }
+    sleep?.addEventListener('click', async () => {
+      if (!manual || reloading) return;
+      sleep.disabled = true;
+      try {
+        if ((await power('sleep')).mode === 'standby') {
+          reloading = true;
+          location.reload();
+        }
+      } catch { toast('未能进入待机，请查看当前运行时段'); }
+      finally { sleep.disabled = false; }
+    });
+    // 仅认用户真实操作。后台刷新、可见性切换和悬停均不会延长手动运行。
+    function activity(event) {
+      if (!manual || !event.isTrusted || reloading || document.visibilityState !== 'visible' ||
+          event.target === sleep) return;
+      const at = Date.now();
+      if (at - lastInput < 15000) return;
+      lastInput = at;
+      power('activity').catch(() => { lastInput = 0; });
+    }
+    for (const type of ['pointerdown','keydown','wheel']) {
+      document.addEventListener(type, activity, {capture:true, passive:true});
+    }
     async function check() {
       const visible = document.visibilityState === 'visible';
       if (pending || reloading || (!visible && baseline)) return;
@@ -2884,9 +2915,16 @@
         // 旧后台已提供新版静态文件但尚无启动接口，首次切换成功时也要换页。
         if (!baseline && !req.signal.aborted && res.status === 404) baseline = 'legacy';
         if (!res.ok) return;
-        const {revision, refresh} = await res.json();
+        const {revision, refresh, power:session} = await res.json();
         if (req.signal.aborted || typeof revision !== 'string' || !revision ||
             typeof refresh !== 'string') return;
+        manual = session?.mode === 'manual';
+        if (sleep) sleep.hidden = !manual;
+        if (session?.mode === 'standby' && document.visibilityState === 'visible') {
+          reloading = true;
+          location.reload();
+          return;
+        }
         const mark = revision + ':' + refresh;
         if (!baseline) baseline = mark;
         if (baseline !== mark && document.visibilityState === 'visible') {

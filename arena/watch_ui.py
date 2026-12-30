@@ -418,7 +418,11 @@ class Window:
             return
         self.agents = {a["id"]: a["name"] for a in data["agents"]}
         active = data["mode"] in ("live", "preview")
-        self.next_fetch = now + (2 if active else 4 if data["mode"] != "history" else 12)
+        if data["mode"] == "standby":
+            # 挂在任务栏也不轮询行情，距早盘不足一分钟时对齐到唤醒点。
+            self.next_fetch = now + max(1, min(60, data["next_start"] - time.time()))
+        else:
+            self.next_fetch = now + (2 if active else 4 if data["mode"] != "history" else 12)
         if not active:
             self.until = 0
         self.check_alerts(now)
@@ -479,7 +483,8 @@ class Window:
                 self.draw()
         except Exception:
             logging.exception("watch window refresh")
-        self.root.after(450, self.loop)
+        sleeping = self.data and self.data["mode"] == "standby"
+        self.root.after(3000 if sleeping and not self.pending else 450, self.loop)
 
     def font(self, size, family=TEXT_FACE):
         key = self.scale, size, family
@@ -530,6 +535,8 @@ class Window:
             self.text(284, first, f"{change:+.2f}%", 17, tint, 68, PRICE_FACE, "e")
         else:
             title = f"{self.pin}  等待报价" if self.pin else "暂无首选" if d else "桌面盯盘"
+            if d and d["mode"] == "standby":
+                title = "桌面盯盘"
             self.text(11, first, title, 16, colors.ink, 190)
             self.text(284, first, d["phase"] if d else "连接中", 13, colors.sub, 82, anchor="e")
         for cx in (293, 298, 303):

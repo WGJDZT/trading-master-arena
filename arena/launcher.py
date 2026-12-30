@@ -69,6 +69,23 @@ def _get(path, *, check=False):
         conn.close()
 
 
+def wake_if_needed(state):
+    """只在用户双击并核实版本后调用。健康检查、普通刷新均不能唤醒。"""
+    if (state.get("power") or {}).get("mode") not in ("standby", "manual"):
+        return
+    conn = HTTPConnection(HOST, PORT, timeout=5)
+    try:
+        conn.request("POST", "/api/power", body=b'{"action":"wake"}', headers={
+            "Origin": f"http://{HOST}:{PORT}", "X-Arena-Power": "manual",
+            "Content-Type": "application/json"})
+        response = conn.getresponse()
+        if response.status != 200 or json.loads(response.read(4096)).get("mode") not in (
+                "manual", "auto", "starting"):
+            raise RuntimeError("后台未能唤醒，请稍后重试。")
+    finally:
+        conn.close()
+
+
 def _running():
     with instance_lock(DATA / "service.lock") as acquired:
         return not acquired
@@ -102,6 +119,7 @@ def _preflight(pythonw, revision):
         "from arena.launch_state import engine_revision\n"
         "import app, run_service\n"
         "if not all((WEB / name).is_file() for name, _ in FILES.values()): raise SystemExit(1)\n"
+        "if not (WEB / 'standby.html').is_file(): raise SystemExit(1)\n"
         "if engine_revision(validate=True) != " + repr(revision) + ": raise SystemExit(1)"
     )
     result = subprocess.run([str(pythonw), "-B", "-X", "utf8", "-c", source], cwd=ROOT,
@@ -168,4 +186,5 @@ def launch():
                 raise RuntimeError("运行中的版本与本目录不一致，请确认更新已完成。")
         else:
             # 已打开的看板自行检测变化。没有打开看板时也保持静默。
-            _get(STATE, check=True)
+            active = _get(STATE, check=True)
+        wake_if_needed(active)

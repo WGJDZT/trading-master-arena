@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from typing import Callable
 
-from . import clock, market, universe
+from . import clock, market, standby, universe
 from .config import BARS_COVERAGE, BARS_TOP, QUANT_DIR, STOCK_POOL
 
 DB = QUANT_DIR / "bars.sqlite3"
@@ -213,7 +213,7 @@ def keeper(shutdown, cache=None, planner: Callable[[], list[str]] | None = None,
            interval: float = 60.0) -> None:
     """主体维护线程：每天自动刷新一次公共日线，整个生命周期无需人工干预。"""
     ensure()
-    while not shutdown.is_set():
+    while standby.working(shutdown, "regular"):
         try:
             today = clock.clock().date().isoformat()
             quotes = dict(cache.last) if cache is not None else {}

@@ -13,7 +13,7 @@ import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from . import clock
+from . import clock, standby
 from .config import DATA, STOCK_POOL, tradable
 
 CACHE = DATA / "universe.json"
@@ -166,7 +166,7 @@ def install(*, cached_first: bool = False) -> dict:
 
 def keeper(shutdown, interval: float = 300.0) -> None:
     """主体维护线程：每天自动刷新一次全市场标的池。"""
-    while not shutdown.is_set():
+    while standby.working(shutdown, "regular"):
         try:
             today = clock.clock().date().isoformat()
             if status().get("day") != today:
