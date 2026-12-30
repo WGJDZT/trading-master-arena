@@ -384,6 +384,9 @@
       window.reviewBook?.close();
       window.tradeStudy?.cancel();
       cancelRequest('historyRequest');
+      cancelRequest('trendRequest');
+      trendCost.page = 0;
+      if (prevAgent !== S.agent) { trendCost.code = ''; trendCost.filter = 'done'; }
       S.history = null; S.historyError = '';
       cancelRequest('detailRequest');
       clearTimeout(S.routeTimer);
@@ -1407,6 +1410,257 @@
     </div>`;
   }
 
+  // 趋势做 T 逐轮核对成交。金额用分，账面均价用厘，直到展示才换算为元。
+  const TREND_PAGE = 6;
+  const trendCost = {source:'', seq:-1, rows:[], result:null, failed:'', retryAt:0,
+    filter:'done', code:'', page:0, clock:''};
+  const isTrend = d => d?.id === 'trend' && d.strategy_key === 'trend_t';
+  const trendSource = d => serviceKey(navData()) + '|' + d.strategy_version;
+  const trendKey = d => trendSource(d) + '|' + d.fill_seq;
+  const trendResult = d => isTrend(d) && trendCost.seq === d.fill_seq && trendCost.source === trendSource(d)
+    ? trendCost.result : null;
+  const trendFees = f => f.fee + f.stamp + f.impact;
+  function trendRounds(rows) {
+    const positions = new Map(), pending = new Map(), rounds = [], tickets = new Map();
+    for (const f of rows) {
+      const {code, qty, amount, side, day} = f;
+      const buy = side === '买入';
+      if ((!buy && side !== '卖出') || !code || !day || !Number.isSafeInteger(f.ts) ||
+          ![qty, f.price, amount].every(v => Number.isSafeInteger(v) && v > 0) ||
+          ![f.fee, f.stamp, f.impact].every(v => Number.isSafeInteger(v) && v >= 0))
+        throw Error('成交或费用不完整');
+      const pos = positions.get(code) || {qty:0, avg:0, net:0, saved:0, count:0};
+      const cover = buy && f.reason === '正T回落接回';
+      const open = pending.get(code);
+      if (open && (!cover || open.sell.day !== day)) pending.delete(code);
+      const fees = trendFees(f);
+      if (buy) {
+        const paid = amount + fees;
+        pos.avg = Math.floor((pos.avg * pos.qty + paid * 10) / (pos.qty + qty));
+        pos.net += paid;
+        pos.qty += qty;
+        if (pending.has(code)) {
+          open.covers.push(f);
+          tickets.set(f.id, open);
+          open.paid += paid;
+          open.left -= qty;
+          open.fees += fees;
+          if (open.left <= 0) pending.delete(code);
+          if (!open.left && pos.qty === open.held) {
+            open.saved = open.received - open.paid;
+            open.afterAvg = pos.avg;
+            open.afterNet = pos.net;
+            pos.saved += open.saved;
+            pos.count++;
+          }
+        }
+      } else {
+        if (qty > pos.qty) throw Error('底仓记录不完整');
+        const received = amount - fees;
+        if (f.reason?.startsWith('冲高做T卖出')) {
+          const r = {sell:f, covers:[], held:pos.qty, beforeAvg:pos.avg, beforeNet:pos.net,
+            received, fees, left:qty, paid:0, saved:null};
+          rounds.push(r);
+          tickets.set(f.id, r);
+          if (qty < pos.qty) pending.set(code, r);
+        }
+        pos.qty -= qty;
+        pos.net -= received;
+      }
+      if (pos.qty) positions.set(code, pos);
+      else positions.delete(code);
+    }
+    // 以最后一笔成交排序，便于直接看到刚刚配齐的轮次。
+    const last = r => (r.covers.at(-1) || r.sell).id;
+    return {rounds:rounds.sort((a,b) => last(b) - last(a)), positions, pending, tickets};
+  }
+
+  // 首次补齐历史，后续只取新增成交。限定序号上界，避免翻页期间的新成交混入本次快照。
+  async function trendRows(d, cached, request) {
+    const recent = [];
+    let next = d.fill_seq;
+    if (!Number.isSafeInteger(next) || next < 0) throw Error('缺少成交序号');
+    while (next > cached.length) {
+      let page = next === d.fill_seq && d.fills?.length ? d.fills : null;
+      if (!page) {
+        const {data} = await readJson('/api/ledger-page?agent=trend&before=' + (next + 1), '', request);
+        if (request.signal.aborted || data?.id !== d.id || !(data.fill_seq >= d.fill_seq))
+          throw Error('流水尚未同步');
+        page = data.fills;
+      }
+      if (!Array.isArray(page) || !page.length) throw Error('缺少成交流水');
+      for (const f of page) {
+        if (next === cached.length) break;
+        if (f.id !== next) throw Error('成交序号不连续');
+        recent.push(f);
+        next--;
+      }
+    }
+    return cached.concat(recent.reverse());
+  }
+  function trendClock() {
+    const base = S.clockBase;
+    const now = base ? base.now + (Date.now() - base.at) / 1000 : Date.now() / 1000;
+    return bjDate(now) + (hhmm(now) < '15:00' ? '|open' : '|closed');
+  }
+  async function ensureTrend(d) {
+    if (!isTrend(d) || S.agent !== d.id || S.view !== 'agent' || !['records','overview'].includes(S.tab) ||
+        document.visibilityState === 'hidden' || S.checking || !navData().system?.started) return;
+    if (trendResult(d)) {
+      if (trendCost.clock !== trendClock()) renderDetail();
+      return;
+    }
+    const source = trendSource(d), key = trendKey(d);
+    if (S.trendRequest?.key === key || (trendCost.failed === key && Date.now() < trendCost.retryAt)) return;
+    cancelRequest('trendRequest');
+    const request = S.trendRequest = new AbortController();
+    request.key = key;
+    const cached = trendCost.source === source && trendCost.seq <= d.fill_seq ? trendCost.rows : [];
+    try {
+      const rows = await trendRows(d, cached, request);
+      if (S.trendRequest !== request || !S.detail || trendKey(S.detail) !== key) return;
+      const result = trendRounds(rows);
+      Object.assign(trendCost, {rows, result, seq:d.fill_seq, source, failed:''});
+    } catch {
+      if (S.trendRequest === request) {
+        trendCost.failed = key;
+        trendCost.retryAt = Date.now() + 15000;
+      }
+    } finally {
+      if (S.trendRequest === request) {
+        S.trendRequest = null;
+        if (S.detail && trendKey(S.detail) === key) renderDetail();
+      }
+    }
+  }
+
+  const trendAmount = cents => (cents > 0 ? '降本 ' : cents < 0 ? '增本 ' : '持平 ') + yuan(Math.abs(cents)) + ' 元';
+  function trendUnit(cents, qty) {
+    const n = Math.abs(cents) / (100 * qty);
+    return (cents > 0 ? '降 ' : cents < 0 ? '增 ' : '') +
+      (n && n < 0.000001 ? '不足 0.000001' : n.toFixed(n && n < 0.001 ? 6 : 4)) + ' 元';
+  }
+  function trendPosition(d, p) {
+    const pos = trendResult(d)?.positions.get(p.code);
+    if (!pos?.count || pos.qty !== p.qty || pos.avg !== p.cost) return '';
+    return `<button type="button" class="tc-position" data-k="tc" data-tc="stock" data-code="${esc(p.code)}">
+      本次持仓 · 做 T ${pos.count} 轮 <b class="${cls(pos.saved)}">${trendAmount(pos.saved)}</b> 查看该股历史 ›</button>`;
+  }
+  function trendTicket(result, id) {
+    const r = result?.tickets.get(id);
+    if (!r) return '—';
+    // 同一轮只在最后一笔回补显示净额，其他成交仅提供跳转。
+    const settled = r.saved != null && id === r.covers.at(-1).id;
+    const label = settled ? trendAmount(r.saved) : r.saved != null ? '已配对' : '未配齐';
+    return `<button type="button" class="tc-ticket ${settled ? cls(r.saved) : ''}" data-tc="locate"
+      data-id="${r.sell.id}" title="定位本轮做 T 明细">${label} ›</button>`;
+  }
+  function trendRow(d, result, r) {
+    const f = r.sell, complete = r.saved != null;
+    const waiting = result.pending.get(f.code) === r && trendCost.clock === f.day + '|open';
+    const status = r.left < 0 ? '超量回补' : waiting ? '待回补' : '未配齐';
+    const trade = x => {
+      const label = `<b class="${x === f ? 'down' : 'up'}">${x === f ? 'S' : 'B'}</b> ${px(x.price)} <time>${hhmmss(x.ts)}</time>`;
+      return pointLink(x, d.id, d.name, label) || `<span>${label}</span>`;
+    };
+    const cost = n => (n / (100 * r.held)).toFixed(Math.abs(r.saved) < r.held / 10 ? 6 : 4);
+    const avg = complete ? `<div><span>整仓摊薄成本 · 元/股</span><b>${cost(r.beforeNet)} → ${cost(r.afterNet)}</b></div>
+        <div><span>账面均价 · 元/股</span><b>${px(r.beforeAvg)} → ${px(r.afterAvg)}</b></div>` : '';
+    const basis = complete ? `整仓摊薄成本按本次持仓的累计买入实付减卖出实收，再除以股数。每股变动用未取整的金额计算。账面均价只在买入时加权，做 T 降本后仍可能上升。`
+      : r.left < 0 ? '回补数量超过本轮卖出数量，已排除。'
+      : `剩余 ${r.left} 股${waiting ? '尚未回补' : '未接回，按减仓处理'}，本轮不计入累计降本。`;
+    return `<article class="tc-row" data-k="t${f.id}">
+      <div class="tc-line" data-k="main">
+        <div><button type="button" class="tc-name" data-tc="stock" data-code="${esc(f.code)}"
+          title="筛选这只股票">${esc(f.name)} <small>${esc(f.code)}</small></button><time>${esc(f.day)}</time></div>
+        <div class="tc-trades">${trade(f)}${r.covers.map(trade).join('') || '<span>尚未接回</span>'}</div>
+        <div><span>本轮净额</span><strong class="${complete ? cls(r.saved) : 'tc-wait'}">${complete ? trendAmount(r.saved) : status}</strong></div>
+        <div><span>做 T 每股 · ${f.qty} 股</span><b>${complete ? trendUnit(r.saved, f.qty) : `已补 ${f.qty - r.left} 股`}</b></div>
+        <div><span>整仓每股 · ${r.held} 股</span><b>${complete ? trendUnit(r.saved, r.held) : '暂不计入'}</b></div>
+      </div>
+      <details data-k="calc"><summary>核对费用与成本</summary>
+        <div class="tc-math">
+          <div><span>卖出实收</span><b>${yuan(r.received)} 元</b></div>
+          <div><span>回补实付</span><b>${r.covers.length ? yuan(r.paid) + ' 元' : '—'}</b></div>
+          <div><span>已扣费用合计</span><b>${yuan(r.fees)} 元</b></div>${avg}
+        </div>
+        ${[f,...r.covers].map(x => `<p>${hhmmss(x.ts)} ${x === f ? '卖出' : '回补'} ${x.qty} 股 · 成交 ${yuan(x.amount)} 元 · 佣金 ${yuan(x.fee)} 元 · 印花税 ${yuan(x.stamp)} 元 · 冲击成本 ${yuan(x.impact)} 元</p>`).join('')}
+        <p>${basis}</p>
+      </details></article>`;
+  }
+  function trendPanel(d) {
+    if (!isTrend(d)) return '';
+    const wrap = body => panel('做 T 降本明细', 'T COST',
+      '同股当日等量接回才计入。净降本 = 卖出实收 − 回补实付，已扣双边费用。', body, 'd12 tc-panel', 'id="trendCost"');
+    const result = trendResult(d);
+    if (!result) return wrap(trendCost.failed === trendKey(d)
+      ? '<div class="tc-tools" role="status">未能核齐成交流水，暂不计算。<button data-tc="retry">重试</button></div>'
+      : '<div class="sub" role="status">正在核对高抛与计划回补…</div>');
+    trendCost.clock = trendClock();
+    const {code,filter} = trendCost;
+    const all = result.rounds.filter(r => !code || r.sell.code === code);
+    const done = all.filter(r => r.saved != null);
+    const more = done.filter(r => r.saved < 0);
+    const open = all.filter(r => r.saved == null);
+    const total = done.reduce((s,r) => s + r.saved, 0);
+    const rows = {done,more,open,all}[filter];
+    const mini = S.tab === 'overview', size = mini ? 2 : TREND_PAGE;
+    const pages = Math.max(1, Math.ceil(rows.length / size));
+    const page = trendCost.page = Math.max(0, Math.min(trendCost.page, pages - 1));
+    const tabs = [['done','已配对',done],['more','增本',more],['open','未配齐',open],['all','全部',all]];
+    const selected = code ? `<button data-tc="clear" class="tc-clear" title="清除股票筛选">${esc(all[0]?.sell.name || code)} ×</button>` : '';
+    const foot = pages > 1 ? `<button data-tc="prev" ${page ? '' : 'disabled'}>上一页</button>
+      <span>${page + 1} / ${pages}</span><button data-tc="next" ${page + 1 < pages ? '' : 'disabled'}>下一页</button>` : '';
+    return wrap(`<div class="tc-head" data-k="stats">
+        <div><span>${code ? esc(all[0]?.sell.name || code) : '全部股票'} · 累计净额</span>
+          <strong class="${cls(total)}">${done.length ? trendAmount(total) : '—'}</strong></div>
+        <div><span>等量接回</span><b>${done.length} 轮</b></div>
+        <div><span>降本 / 增本 / 持平</span><b>${done.filter(r => r.saved > 0).length} / ${more.length} / ${done.filter(r => !r.saved).length} 轮</b></div>
+        <div><span>未配齐 · 不计入</span><b>${open.length} 轮</b></div>
+      </div>
+      <div class="tc-tools" data-k="filters">${selected}${tabs.map(([key,title,list]) =>
+        `<button data-tc="${key}" aria-pressed="${key === filter}">${title} ${list.length}</button>`).join('')}
+        ${mini ? '<a href="#/agent/trend/records">进入交易与复盘 ›</a>' : '<button class="tc-jump" data-tc="ledger">跳至成交流水 ↓</button>'}</div>
+      <div data-k="rounds">${rows.slice(page * size, page * size + size).map(r => trendRow(d, result, r)).join('') ||
+        empty(filter === 'done' ? '暂无等量接回的做 T 交易' : '当前筛选下没有记录')}</div>
+      <div class="tc-tools tc-foot" data-k="pages">${foot}</div>`);
+  }
+  function trendAction(button) {
+    const action = button.dataset.tc;
+    if (action === 'ledger') {
+      $('#ledgerScroll')?.closest('section')?.scrollIntoView({block:'start'});
+      return;
+    }
+    if (action === 'locate') {
+      const result = trendResult(S.detail), id = Number(button.dataset.id);
+      const round = result?.tickets.get(id);
+      if (!round) return;
+      trendCost.code = '';
+      trendCost.filter = 'all';
+      trendCost.page = Math.floor(result.rounds.indexOf(round) / TREND_PAGE);
+      renderDetail();
+      const row = $(`#trendCost [data-k="t${id}"]`);
+      if (row) {
+        row.querySelector('details').open = true;
+        row.querySelector('summary').focus({preventScroll:true});
+        row.scrollIntoView({block:'center'});
+      }
+      return;
+    }
+    if (action === 'prev' || action === 'next') trendCost.page += action === 'prev' ? -1 : 1;
+    else if (action === 'retry') trendCost.failed = '';
+    else {
+      trendCost.page = 0;
+      if (action === 'stock' || action === 'clear') {
+        trendCost.code = action === 'stock' ? button.dataset.code : '';
+        trendCost.filter = 'done';
+      } else trendCost.filter = action;
+    }
+    renderDetail();
+    if (action === 'stock' || action === 'prev' || action === 'next')
+      $('#trendCost')?.scrollIntoView({block:'start'});
+  }
+
   function positionsHtml(d) {
     const ps = d.positions_detail;
     if (!Array.isArray(ps) || ps.length !== d.positions)
@@ -1445,6 +1699,7 @@
           <div><small>成本收益</small><b class="${cls(p.gain_bp)}">${p.gain_bp >= 0 ? '+' : ''}${bp(p.gain_bp)}</b></div>
           <div><small>浮动盈亏</small><b class="${cls(p.unrealized)}">${signed(p.unrealized)} 元</b></div>
         </div>
+        ${trendPosition(d, p)}
         ${window.tradeStudy?.plan(p) || ''}
         <div class="pos-entry" data-k="entry"><span>建仓 ${esc(p.buy_day || '—')}${p.buy_ts > 0 ? ' ' + hhmm(p.buy_ts) : ''}</span>
           ${duration}</div>
@@ -1520,6 +1775,7 @@
           [d.read_only ? '只读账本' : '账本', `data/agents/${S.agent}/paper.sqlite3`],
         ].map(([k,v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
         ${incidentsHtml(d)}`, 'd5'),
+      trendPanel(d),
       sizingPanel(d),
       panel('当前持仓', 'POSITIONS', '持仓总市值 + 可用现金 = 当前权益',
         positionsHtml(d), 'd12'),
@@ -2035,16 +2291,18 @@
     const rt = d.round_trips || [], days = d.days || [], rv = d.reviews_full || [];
     const history = S.history?.id === d.id ? S.history : null;
     const entries = history?.fills || d.fills || [];
+    const costs = trendResult(d), trend = isTrend(d);
     const more = history ? history.has_more : d.fill_seq > entries.length;
     const pager = (history || more) && window.tradePoints ? `<div class="pt-history" data-k="pager">
       <span role="status">${S.historyRequest ? '正在读取…' : S.historyError ||
         (history ? '历史流水 · 第 ' + (history.cursors.length + 1) + ' 页' : '最近 ' + entries.length + ' 笔')}</span>
       ${history ? '<button data-pager="latest">回到最新</button><button data-pager="newer">上一页</button>' : ''}
       ${more ? '<button data-pager="older">下一页</button>' : ''}</div>` : '';
-    const parts = [panel('成交流水', 'EXECUTION TAPE', window.tradePoints ? '点击任意一笔，查看成交当日分时和 B/S 买卖点' : '该个体最近 60 笔 · 逐笔可核对',
+    const parts = [trendPanel(d),
+      panel('成交流水', 'EXECUTION TAPE', window.tradePoints ? '点击任意一笔，查看成交当日分时和 B/S 买卖点' : '该个体最近 60 笔 · 逐笔可核对',
         `<div class="table-scroll" id="ledgerScroll" data-k="scroll" style="max-height:430px"><table class="tape"><thead><tr>
           <th>时间</th><th>日期</th><th>标的</th><th>方向</th><th>价格</th><th>数量</th>
-          <th>金额</th><th>费用</th><th>已实现</th><th>决策依据</th></tr></thead><tbody data-k="rows">
+          <th>金额</th><th>费用</th><th>已实现</th>${trend ? '<th>做 T 净额</th>' : ''}<th>决策依据</th></tr></thead><tbody data-k="rows">
         ${entries.map(f => `<tr data-k="${esc(f.id ?? [f.ts, f.code, f.side].join('|'))}"><td class="mono">${hhmmss(f.ts)}</td><td class="mono">${esc(f.day)}</td>
           <td class="mono">${pointLink(f, d.id, d.name)}</td>
           <td><span class="side ${f.side === '买入' ? 'buy' : 'sell'}">${esc(f.side)}</span></td>
@@ -2052,8 +2310,9 @@
           <td class="mono">${yuan(f.amount)}</td>
           <td class="mono" style="color:var(--dim)">${yuan((f.fee||0)+(f.stamp||0)+(f.impact||0))}</td>
           <td class="mono ${f.pnl == null ? '' : cls(f.pnl)}">${f.pnl == null ? '—' : signed(f.pnl)}</td>
+          ${trend ? `<td>${trendTicket(costs, f.id)}</td>` : ''}
           <td class="reason" title="${esc(f.reason)}">${esc(f.reason)}</td></tr>`).join('')
-          || '<tr data-k="empty"><td colspan="10" class="empty">暂无成交</td></tr>'}</tbody></table></div>${pager}`, 'd12'),
+          || `<tr data-k="empty"><td colspan="${trend ? 11 : 10}" class="empty">暂无成交</td></tr>`}</tbody></table></div>${pager}`, 'd12'),
       panel('配对交易', 'ROUND TRIPS', rt.some(t => t.id == null) ? '旧版配对记录' : '从建仓至清仓算一笔 · 含双边费用',
         `<div class="table-scroll" data-k="scroll" style="max-height:330px"><table class="tape"><thead><tr>
           <th>标的</th><th>买入</th><th>卖出</th><th>数量</th><th>净盈亏</th><th>出场依据</th></tr></thead><tbody data-k="rows">
@@ -2108,6 +2367,7 @@
     patchDeep(box.firstElementChild, panels, {shallow: ['dtCurve','fundDetail']});
     detailCurve(d);
     markTimelineNew();
+    void ensureTrend(d);
   }
 
   // ---------- 轮询 ----------
@@ -2203,6 +2463,7 @@
         if (!result.sync) rememberDetail(key, S.detail, same, S.detailAt);
         detailStamp();
         if (S.tab === 'overview') window.tradeStudy?.resume?.(false);
+        void ensureTrend(S.detail);
         return;
       }
       const d = result.data;
@@ -2334,6 +2595,14 @@
           renderDetail();
         } else if (S.detail && (before.length !== o.agents.length ||
             before.some((a, i) => a.id !== o.agents[i].id || a.name !== o.agents[i].name))) hero(S.detail);
+        if (restart && isTrend(S.detail) && ['overview','records'].includes(S.tab)) {
+          if (prev.started) {
+            cancelRequest('trendRequest');
+            cancelRequest('detailRequest');
+            S.detail = null; S.detailEtag = '';
+            renderDetail(); loadDetail(true);
+          } else void ensureTrend(S.detail);
+        }
         if (brief) S.statusEtag = result.etag;
       } else {
         S.data = o; S.summaryAt = syncing ? result.at : Date.now();
@@ -2370,6 +2639,8 @@
 
   // ---------- 交互 ----------
   $('#agentContent').addEventListener('click', e => {
+    const tcButton = e.target.closest('[data-tc]');
+    if (tcButton && isTrend(S.detail)) { e.stopPropagation(); trendAction(tcButton); return; }
     const dateButton = e.target.closest('[data-candidate-day]');
     if (dateButton && S.tab === 'selection' && S.detail?.id === S.agent) {
       const day = dateButton.dataset.candidateDay, c = S.detail.candidates;
@@ -2495,6 +2766,7 @@
       pauseJourney();
       clearTimeout(S.routeTimer);
       cancelRequest('pollRequest'); cancelRequest('detailRequest');
+      cancelRequest('trendRequest');
     }
   });
 

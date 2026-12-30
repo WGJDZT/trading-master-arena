@@ -981,3 +981,63 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
   .sizing-grid>div{display:flex;align-items:baseline;justify-content:space-between;gap:3px 8px;flex-wrap:wrap}
   .sizing-grid span{width:100%;font-size:.85rem}
 }
+
+/* 趋势做 T · 等量回补与整仓成本 */
+.tc-panel{scroll-margin-top:6.5rem;container-type:inline-size;font-variant-numeric:tabular-nums}
+.tc-panel strong,.tc-panel b{font-weight:650}
+.tc-head,.tc-line,.tc-math{display:grid;align-items:center;gap:.6rem 1rem;overflow-wrap:anywhere}
+.tc-head{grid-template-columns:1.35fr .8fr 1.15fr 1fr;padding:.85rem 1rem;border-radius:12px;
+  background:linear-gradient(105deg,rgba(34,211,238,.09),rgba(148,163,184,.045));border:1px solid #233f55}
+.tc-head span,.tc-line>div>span,.tc-line>div>time,.tc-math span,.tc-name small{
+  display:block;color:var(--dim);font-size:.875rem;font-weight:400}
+.tc-head b,.tc-head strong{font-size:1.16rem}
+.tc-head strong{font-size:1.4rem}
+.tc-tools{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem;margin-top:.9rem;font-size:.92rem}
+.tc-tools button,.tc-position{border:1px solid var(--line2);background:#101c30;color:var(--sub);
+  cursor:pointer;font:inherit;border-radius:8px;padding:.34rem .75rem}
+.tc-tools button[aria-pressed=true],.tc-tools button:not(:disabled):hover,.tc-position:hover{
+  color:#bff8ff;background:#103648;border-color:#237a90}
+.tc-tools button:disabled{opacity:.48;cursor:default}
+.tc-tools a,.tc-tools .tc-clear,.tc-row summary,.tc-name:hover{color:var(--cyan)}
+.tc-tools a,.tc-tools .tc-jump{margin-left:auto;text-decoration:none;color:var(--cyan)}
+.tc-ticket{border:0;background:transparent;cursor:pointer;font:inherit;padding:.18rem 0}
+.tc-ticket:not(.up,.down,.flat){color:var(--cyan)}
+.tc-ticket:hover{text-decoration:underline}
+.tc-panel+section:has(#ledgerScroll){scroll-margin-top:6.5rem}
+.tc-tools a:hover{text-decoration:underline}
+.tc-position{margin-top:.65rem;display:block;width:100%;font-size:.875rem}
+.tc-row{margin-top:.7rem;padding:.8rem 1rem .6rem;border-radius:12px;border:1px solid var(--line);background:#0c1627}
+.tc-line,.tc-math{grid-template-columns:1.12fr 1.35fr 1.12fr 1fr 1fr}
+.tc-line strong{font-size:1.08rem;display:block}
+.tc-name{border:0;padding:0;background:transparent;cursor:pointer;color:var(--ink);font:inherit;font-weight:650;text-align:left}
+.tc-name small{display:inline-block;font-family:var(--mono)}
+.tc-trades{display:grid;gap:.3rem;justify-items:start}
+.tc-panel .tc-trades .trade-link{display:flex;align-items:center;justify-content:space-between;gap:.45rem;flex-wrap:wrap;
+  width:100%;max-width:12rem;color:var(--ink);font: .94rem var(--mono);padding:.33rem .55rem;white-space:normal}
+.tc-trades time{color:var(--sub);font-size:.86rem}
+.tc-wait{color:var(--gold)}
+.tc-row summary{font-size:.89rem;cursor:pointer;width:fit-content;padding-top:.3rem}
+.tc-math{margin:.65rem 0;padding-top:.6rem;border-top:1px solid var(--line);gap:.45rem}
+.tc-row p{color:var(--sub);font-size:.89rem;margin:.25rem 0}
+.tc-foot{justify-content:center}
+.tc-foot:empty{display:none}
+@container (max-width:65rem){
+  .tc-line,.tc-math{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .tc-line>div:first-child{grid-column:span 1}
+  .tc-trades{grid-column:span 2;display:flex;flex-wrap:wrap}
+}
+@container (max-width:43rem){
+  .tc-head,.tc-line,.tc-math{grid-template-columns:repeat(2,minmax(0,1fr));padding:.65rem;gap:.55rem}
+  .tc-head strong,.tc-head b{font-size:1.03rem}
+  .tc-line,.tc-math{padding:.15rem 0}
+  .tc-line>div:nth-child(3){grid-row:1;grid-column:2}
+  .tc-trades{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tc-panel .tc-trades .trade-link{gap:.18rem;padding:.25rem .4rem;max-width:none}
+  .tc-row{padding:.6rem}
+  .tc-tools button{padding:.3rem .5rem}
+}
+@container (max-width:23rem){
+  .tc-trades{grid-template-columns:1fr}
+  .tc-math>div:nth-last-child(-n+2){grid-column:1/-1}
+  .tc-line b,.tc-line strong{font-size:.95rem}
+}
