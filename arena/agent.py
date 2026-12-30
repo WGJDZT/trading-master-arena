@@ -83,6 +83,7 @@ class Agent:
         self.spec = spec
         self.db_path = spec.db_path()
         self.quotes = quotes
+        self._entry_view = None
         self.shutdown = shutdown
         self.strategy: Strategy = make(spec.strategy, spec.params)
         self._sizing_reader = reporting.Reader()  # 与只读巡检缓存隔离，只在个体线程推进
@@ -128,6 +129,7 @@ class Agent:
     def _frame(self, now: datetime) -> dict[str, market.Quote]:
         """共享一帧中属于本个体市场的全部标的（估值/撮合/曲线用）。"""
         full = self.quotes.get(now)
+        self._entry_view = self._environment(full, now)
         if self.t0:
             return {c: q for c, q in full.items() if q.kind == "etf"}
         return {c: q for c, q in full.items() if q.kind == "stock"}
@@ -386,6 +388,12 @@ class Agent:
             if pos and row["ts"] >= pos.buy_ts:
                 strategy.on_fill(Fill(**dict(row)))
 
+    def _environment(self, frame, now):
+        if isinstance(self.quotes, market.QuoteCache):
+            key = sizing.profile(self.spec.strategy, self.strategy.params)
+            return self.quotes.environment(frame, now, key)
+        return None
+
     def _entry_plan(self, frame, code="", strength=50, rank=1):
         account = self.account
         history = reporting.sizing_history(self.db, cache=self._sizing_reader, seq=account.seq)
@@ -393,7 +401,7 @@ class Agent:
         return sizing.plan(history, account.marked_equity(frame), account.cash,
                            len(account.positions), trend=trend, code=code,
                            strategy=sizing.profile(self.spec.strategy, self.strategy.params),
-                           strength=strength, rank=rank,
+                           strength=strength, rank=rank, environment=self._entry_view,
                            cover=self.strategy.cover_reserve() if trend else 0)
 
     def _calendar(self) -> tuple[bool | None, str]:
@@ -694,6 +702,14 @@ class Agent:
                 if not trend:
                     reason += (f" · 开仓强度 {d.strength}/100 · 第{policy['rank']}顺位"
                                f" · 目标 {policy['weight_bp']/100:.2f}%")
+                    effect = policy.get("environment")
+                    if effect and (effect["state"] == "live" or effect.get("opening_used")):
+                        source = "ETF 池" if self.t0 else "大盘"
+                        note = f"{source} {effect['market_bp']/100:+.2f}%"
+                        if effect.get("opening_used"):
+                            note += f" · 竞价 {effect['opening_bp']/100:+.2f}%"
+                        reason += f" · 原目标 {effect['base_weight_bp']/100:.2f}% · {note}"
+                        d.thought = f"{note} · {d.thought}"
                 f = account.buy(now, q, reason, self.strategy.name, budget=budget,
                                 allow_add=trend, stamp_exempt=self.t0, **options)
                 if not f:
@@ -870,9 +886,12 @@ class Agent:
                     view.expire(today)
                     cached = self._report_cover = (key, view.cover_reserve())
                 cover = cached[1]
+            environment = self._environment(frame, now)
+            if selection:
+                report["_entry_view"] = environment
             report["sizing"] = sizing.plan(history, equity, acct.cash, len(acct.positions),
                                            strategy=sizing.profile(self.spec.strategy, self.strategy.params),
-                                           trend=is_trend, cover=cover)
+                                           trend=is_trend, cover=cover, environment=environment)
         return dict(id=self.spec.id, name=self.spec.name, strategy=self.strategy.name,
                     strategy_key=self.spec.strategy, strategy_version=self.strategy.version,
                     avatar=self.spec.avatar,

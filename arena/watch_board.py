@@ -58,7 +58,7 @@ def _event_rows(event, frame, now, *, same=None):
             for item in event["items"]]
 
 
-def _select(ctx, key, rows, cooldown, history, trend, mode, schedule, due):
+def _select(ctx, key, rows, cooldown, history, trend, mode, schedule, due, environment=None):
     """同帧实际首选优先于事后模拟。未成交、备案和预选永不合并为成交。"""
     first = next((r for r in rows if r["entry"]), None)
     active, upcoming, end = schedule
@@ -84,7 +84,7 @@ def _select(ctx, key, rows, cooldown, history, trend, mode, schedule, due):
     policy = sizing.plan(history, ctx.account.marked_equity(ctx.quotes), ctx.account.cash, len(ctx.account.positions),
                          strategy=sizing.profile(key, ctx.params),
                          strength=sizing_signal.strength(key, ctx, q.code),
-                         trend=bool(trend), cover=cover, code=q.code)
+                         trend=bool(trend), cover=cover, code=q.code, environment=environment)
     block = _block(q, ctx.account, policy)
     at = 0
     if mode == "history":
@@ -240,8 +240,9 @@ class WatchBoard:
         # 仅估算下一次个体唤醒时间。策略和行情可能同时变化，不能承诺成交。
         left = max(1, min(TICK_SECONDS, round(TICK_SECONDS - (time.monotonic() - agent.last_cycle_at))))
         due = int(now.timestamp()) + left
+        environment = agent._environment(frame, now) if hasattr(agent, "_environment") else None
         data["entry"], data["reason"] = _select(ctx, key, data["events"], cooldown, history,
-                                               trend, mode, schedule, due)
+                                               trend, mode, schedule, due, environment)
         if mode == "history" and data["entry"]:
             data["entry"]["quote"]["fresh"] = False
         return data

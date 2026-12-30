@@ -89,4 +89,21 @@ assert(current);
 patchDeep(box,tabSelection({...d,candidates:{count:1,top:[{...row,rank:0}]}}));
 assert(find(row.code) === current);
 assert.match(find(row.code).innerHTML,/无卖一/);
+const market = {state:'live',kind:'stock',market_cap_bp:450,market_bp:-210,
+  opening_count:3,opening_cap_bp:250,minute:575,level:-4700,count:50,up:15,down:34,mean_bp:-75,
+  base_weight_bp:1320,base_budget:100000};
+const effect = {...d,sizing:{...sizing,environment:market,weight_bp:1292}};
+const live = sizingPanel(effect,true);
+for (const term of ['主板等权涨跌','-0.75%','-2.10%','13.20% → 12.92%','竞价调整','10:10']) {
+  assert(live.includes(term),term);
+}
+assert.match(sizingPanel({...d,sizing:{...sizing,environment:{...market,state:'thin'}}}),/有效行情不足/);
+const lunch = sizingPanel({...d,sizing:{...sizing,environment:{...market,state:'rest',count:0,minute:740}}});
+assert.match(lunch,/午间休市/);
+assert.doesNotMatch(lunch,/等待有效报价/);
+const modified = watchRow(d,{...row,base_weight_bp:1250,base_budget:5000000,market_bp:100,
+  opening_price:11500,opening_amount:4000000,opening_used:true,opening_bp:-50});
+for (const term of ['调整前','大盘 +1.00%','竞价 -0.50%','竞价 11.500 · 400.0 万元']) {
+  assert(modified.includes(term),term);
+}
 console.log('PASS · 仓位占用、现金预留、同档胜负、信号强度、预算截断、单票全仓、无卖一与增量刷新');

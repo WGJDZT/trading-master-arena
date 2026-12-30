@@ -20,7 +20,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Callable
 
-from . import clock, universe
+from . import clock, market_weight, opening, universe
 from .clock import CN
 from .config import (LIMIT_BP, PRE_OPEN, QUOTE_BATCH, QUOTE_WORKERS, QUOTE_INTERVAL,
                      QUOTE_INTERVAL_IDLE, QUOTE_INTERVAL_PRE, STOCK_POOL,
@@ -123,7 +123,7 @@ def symbol(code: str) -> str:
     return ("sh" if sh else "sz") + code
 
 
-def parse_tencent(code: str, row: str, kind: str | None = None) -> Quote:
+def parse_tencent(code: str, row: str, kind: str | None = None, *, matched=None) -> Quote:
     kind = kind or kind_of(code)
     f = row.split("~")
     if len(f) < 40 or f[2] != code:
@@ -144,12 +144,15 @@ def parse_tencent(code: str, row: str, kind: str | None = None) -> Quote:
               int(f[10] or 0) * 100, int(f[20] or 0) * 100,
               int(Decimal(f[36] or "0")) * 100, int(float(f[37] or 0) * 10000),
               turnover, kind)
+    # 部分竞价快照尚无日内最高、最低，交给独立的撮合校验，不能据此放宽交易行情校验。
+    if matched is not None and kind == "stock":
+        matched[code] = q
     if not q.valid():
         raise ValueError("invalid quote")
     return q
 
 
-def parse_snapshot(body: bytes, source: str = "腾讯", pool=None) -> dict[str, Quote]:
+def parse_snapshot(body: bytes, source: str = "腾讯", pool=None, *, matched=None) -> dict[str, Quote]:
     wanted = set(pool) if pool is not None else all_codes()
     out = {}
     if source == "腾讯":
@@ -158,14 +161,14 @@ def parse_snapshot(body: bytes, source: str = "腾讯", pool=None) -> dict[str, 
             if code not in wanted or symbol(code) != _ + code:
                 continue
             try:
-                out[code] = parse_tencent(code, data, kind_of(code))
+                out[code] = parse_tencent(code, data, kind_of(code), matched=matched)
             except (ValueError, IndexError, OverflowError, InvalidOperation):
                 continue
     return out
 
 
 def snapshot(now: datetime, fetch: Fetcher = clock.download,
-             codes: list[str] | None = None, workers: int = QUOTE_WORKERS) -> dict[str, Quote]:
+             codes: list[str] | None = None, workers: int = QUOTE_WORKERS, *, matched=None) -> dict[str, Quote]:
     """读取一帧全市场快照：按 QUOTE_BATCH 分批并发，单批失败不影响其余批次。"""
     avail = all_codes()
     wanted = sorted(set(codes) & avail) if codes else sorted(avail)
@@ -173,18 +176,21 @@ def snapshot(now: datetime, fetch: Fetcher = clock.download,
         return {}
     batches = [wanted[i:i + QUOTE_BATCH] for i in range(0, len(wanted), QUOTE_BATCH)]
 
-    def one(batch: list[str]) -> dict[str, Quote]:
+    def one(batch: list[str]):
+        prints = {} if matched is not None else None
         try:
             body = fetch("https://qt.gtimg.cn/q=" +
                          ",".join(symbol(c) for c in batch), "https://gu.qq.com/")
-            return parse_snapshot(body, pool=set(batch))
+            return parse_snapshot(body, pool=set(batch), matched=prints), prints
         except (OSError, ValueError):
-            return {}
+            return {}, None
 
     out: dict[str, Quote] = {}
     with ThreadPoolExecutor(max_workers=min(workers, len(batches))) as ex:
-        for part in ex.map(one, batches):
+        for part, prints in ex.map(one, batches):
             out.update(part)
+            if prints:
+                matched.update(prints)
     return out
 
 
@@ -292,6 +298,8 @@ class QuoteCache:
         self.rounds = 0
         self.frame_version = 0         # 只在成功换帧时 +1，个体据此判断是否需要重新决策
         self.last_cost = 0.0
+        self.opening = None
+        self._environment = None
         self.last_batches = 0
 
     def version(self) -> int:
@@ -317,6 +325,14 @@ class QuoteCache:
         return (sum(q.kind == "stock" for q in frame.values()),
                 sum(q.kind == "etf" for q in frame.values()))
 
+    def environment(self, frame, now, profile):
+        """实盘模拟和只读预览只认同一帧。取样失败时不再沿用上帧修正。"""
+        with self.lock:
+            env, failed, book = self._environment, self.fails, self.opening
+        if env is None or (env.quotes is not frame and env.quotes != frame) or failed:
+            env = market_weight.Frame(frame, {}, book, 0)
+        return env.view(now, profile, failed=bool(failed))
+
     def get(self, now: datetime, codes: list[str] | None = None,
             min_age: float | None = None) -> dict[str, Quote]:
         age = quote_interval(now) if min_age is None else min_age
@@ -325,7 +341,19 @@ class QuoteCache:
             if t - self.ts < age:
                 return dict(self.last)
             started = time.monotonic()
-            q = snapshot(now, self.fetch, codes)
+            matched = {} if 565 <= clock.minute(now) < 570 else None
+            q = (snapshot(now, self.fetch, codes, matched=matched) if matched is not None
+                 else snapshot(now, self.fetch, codes))
+            seen = int(time.time())
+            book, env = self.opening, None
+            try:
+                if matched:
+                    book = opening.Book.collect(book, matched, seen)
+                if q:
+                    signals = market_weight.measure(q, now, len(STOCK_POOL), len(universe.ETF_POOL))
+                    env = market_weight.Frame(q, signals, book, seen)
+            except Exception:
+                log.exception("市场或开盘快照不可用，本帧沿用原预算")
             ended = time.monotonic()
             counts = self._market_counts(q) if q else None
             with self.lock:
@@ -334,7 +362,9 @@ class QuoteCache:
                 self.rounds += 1
                 self.ts = ended
                 previous_fails = self.fails
+                self.opening = book
                 if q:
+                    self._environment = env
                     self.last, self.fails = q, 0
                     self._counts = (q, counts)
                     self.frame_version += 1

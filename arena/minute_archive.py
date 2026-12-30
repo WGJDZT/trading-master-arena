@@ -10,7 +10,7 @@ from contextlib import closing, contextmanager
 from datetime import date
 from threading import Lock
 
-from . import clock, store
+from . import clock, opening, store
 from .config import QUANT_DIR
 
 DB = QUANT_DIR / "minutes.sqlite3"
@@ -359,6 +359,7 @@ def _prune(agents):
 def keeper(shutdown, cache, agents) -> None:
     """后台轮询已发布的共享帧。无行情请求、无交易写入，失败只影响本地分时。"""
     sampler = _Sampler()
+    saved = None
     cleaned = None
     while not shutdown.is_set():
         now = clock.clock()
@@ -372,9 +373,19 @@ def keeper(shutdown, cache, agents) -> None:
             log.exception("分时采样或归档失败，稍后重试")
             if shutdown.wait(10):
                 break
+        book = getattr(cache, "opening", None)
+        if book and book is not saved:
+            try:
+                opening.save(book)
+                saved = book
+            except OSError:
+                log.warning("开盘撮合快照保存失败，保留内存快照", exc_info=True)
         if shutdown.wait(3):
             break
     try:
         sampler.flush(clock.clock(), final=True)
+        book = getattr(cache, "opening", None)
+        if book and book is not saved:
+            opening.save(book)
     except Exception:
         log.exception("退出时保存分时失败")

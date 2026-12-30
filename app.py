@@ -23,7 +23,7 @@ import webbrowser
 from contextlib import closing, contextmanager
 from urllib.request import getproxies
 
-from arena import clock, databank, minute_archive, minute_history, store, universe
+from arena import clock, databank, minute_archive, minute_history, opening, store, universe
 from arena.agent import Agent
 from arena.config import CLOSE_SETTLE, DATA, URL, ensure_dirs, load_specs
 from arena.market import QuoteCache
@@ -218,6 +218,7 @@ def run(args) -> None:
     specs = load_specs()
     shutdown = threading.Event()
     cache = QuoteCache()
+    cache.opening = opening.load(clock.clock())
     agents = [Agent(s, cache, shutdown) for s in specs if s.enabled]
     master = Master(agents, cache, started=time.time())
 

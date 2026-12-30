@@ -1041,3 +1041,28 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
   .tc-math>div:nth-last-child(-n+2){grid-column:1/-1}
   .tc-line b,.tc-line strong{font-size:.95rem}
 }
+
+/* 智能仓位的市场与竞价依据 */
+.env-strip,.env-note{background:linear-gradient(100deg,#10253480,#151d3280);
+  border:1px solid var(--line);border-radius:12px;margin-top:.7rem;padding:.85rem 1rem}
+.env-note{font-size:.94rem;color:var(--sub)}
+.env-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.85rem 1.1rem}
+.env-strip>div{min-width:0;overflow-wrap:anywhere}
+.env-strip small,.env-strip span{display:block;font-size:.88rem;color:var(--sub)}
+.env-strip b{display:block;margin:.12rem 0;font-size:1.13rem;font-variant-numeric:tabular-nums}
+.env-meter{margin:.53rem .32rem .15rem;position:relative;height:4px;border-radius:4px;
+  background:linear-gradient(90deg,var(--down),#53647e 48%,#adbbd1 50%,#53647e 52%,var(--up))}
+.env-meter i{position:absolute;top:50%;transform:translate(-50%,-50%);border-radius:50%;
+  background:#fff;box-shadow:0 0 0 2px #112032;width:.58rem;height:.58rem}
+.watch-table .watch-budget small{display:block;white-space:normal;max-width:21rem}
+.tape .env-receipt{display:block;white-space:normal;color:#91e2ef;font-size:.87rem;margin-top:.25rem}
+.tape .reason:has(.env-receipt){min-width:13rem}
+@media(max-width:610px){
+  .env-strip{grid-template-columns:repeat(2,minmax(0,1fr));padding:.75rem;gap:.75rem}
+  .env-strip b{font-size:1.02rem}
+}
+@media(max-width:390px){
+  .env-strip{grid-template-columns:1fr}
+  .env-strip small{display:inline-block;margin-right:.65rem}
+  .env-strip b{display:inline}
+}

@@ -17,7 +17,7 @@ from .config import (BARS_COVERAGE, FOCUS_TOP, HEARTBEAT_SECONDS, INITIAL_CENTS,
                      LIMIT_BP, MAX_POSITIONS, STOCK_POOL, TICK_SECONDS, URL)
 from .strategies import describe, param_label
 
-VERSION = "1.36"
+VERSION = "1.37"
 REFRESH_MS = 4.0               # 上位机巡检间隔（秒），与 web/app.js 保持一致
 
 # 排名行只需要这些字段。v1.2 把 4 份「完整个体快照」塞进 rankings，
@@ -529,6 +529,7 @@ class Master:
         # 保留原备案接口的前 20 条。预算按本次只读账本估算，不回写信号。
         d["watchlist"] = dict(watch, top=rows[:20])
         history = d.pop("_sizing_history", None)
+        environment = d.pop("_entry_view", None)
         if not history or not d.get("sizing"):
             return
         profile = sizing.profile(a.spec.strategy, a.strategy.params)
@@ -536,7 +537,13 @@ class Master:
             plan = sizing.plan(history, d["equity"], d["cash"], d["positions"],
                                trend=a.spec.strategy == "trend_t", strategy=profile,
                                strength=row["strength"], rank=row["rank"],
-                               cover=d["sizing"]["cover"], code=row["code"])
+                               cover=d["sizing"]["cover"], code=row["code"], environment=environment)
+            effect = plan.get("environment")
+            if effect:
+                for key in ("base_weight_bp", "base_budget", "market_bp", "opening_bp", "opening_used",
+                            "opening_price", "opening_ts", "opening_amount", "opening_volume"):
+                    if key in effect:
+                        row[key] = effect[key]
             row.update(symbol_trades=plan["symbol_trades"], symbol_wins=plan["symbol_wins"],
                        adjusted_bp=plan["adjusted_bp"],
                        band_wins=plan["band_wins"], band_trades=plan["band_trades"],

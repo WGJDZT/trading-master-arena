@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from math import isqrt
 
+from . import market_weight
 from .config import MAX_POSITIONS
 
 WINDOW = 50
@@ -53,7 +54,7 @@ def summarize(samples):
 
 def plan(history: dict, equity: int, cash: int, held: int, *,
          trend: bool = False, cover: int = 0, code: str = "", strategy: str = "",
-         strength: int = 50, rank: int = 1) -> dict:
+         strength: int = 50, rank: int = 1, environment=None) -> dict:
     """按分和基点计算，向下取预算。回补和卖出不受新仓限制。"""
     wins, trades = history["wins"], history["trades"]
     rate = (wins + 4) * 10000 // (trades + 8)
@@ -98,8 +99,9 @@ def plan(history: dict, equity: int, cash: int, held: int, *,
     floor = (equity * reserve_bp + 9999) // 10000
     available = max(0, cash - floor - cover)
     budget = min(available, equity * weight_bp // 10000) if room else 0
-    return dict(wins=wins, trades=trades, rate_bp=rate, adjusted_bp=adjusted,
+    plan = dict(wins=wins, trades=trades, rate_bp=rate, adjusted_bp=adjusted,
                 strength=strength, rank=rank, cap_bp=cap, band_trades=bn, band_wins=bw,
                 symbol_trades=n, symbol_wins=w, limit=limit, room=room, held=held,
                 reserve_bp=reserve_bp, cash_floor=floor, cover=cover,
                 weight_bp=weight_bp, available=available, budget=budget)
+    return market_weight.apply(plan, strategy, equity, code, environment, minimum)

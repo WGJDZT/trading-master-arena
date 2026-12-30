@@ -1721,6 +1721,60 @@
 
   /* 四个页签只返回面板集合；外层 .detail-grid 由 #agentContent 的常驻骨架提供。
      再次包一层网格会让 12 栏布局把内容挤进第 1 栏——v1.5 的布局回归点。 */
+  function sizingClimate(s) {
+    const e = s?.environment;
+    if (!e) return '';
+    if (e.state === 'fixed' || e.state === 'independent') {
+      const note = e.state === 'fixed'
+        ? '单票全仓规则优先，市场和竞价不调整买入金额。'
+        : 'ETF 独立交易，主板涨跌和个股竞价不调整买入金额。';
+      return `<div class="env-note" data-k="market-sizing">${note}</div>`;
+    }
+    const live = e.state === 'live';
+    const paused = e.state === 'rest' && !e.count;
+    const phase = e.minute < 570 ? '开盘前' : e.minute < 780 ? '午间休市' : '收盘后';
+    const pool = e.count ? `涨 ${e.up} · 跌 ${e.down} · 共 ${e.count} 只`
+      : paused ? '交易时段按新报价计算' : '等待有效报价';
+    const change = n => (n > 0 ? '+' : '') + bp(n);
+    const caption = {rest:'非交易时段', thin:'有效行情不足', stale:'行情过期'}[e.state];
+    const impact = live ? change(e.market_bp) : '不调整';
+    const marker = Math.max(0, Math.min(100, 50 + (e.level || 0) / 200));
+    const auction = !e.opening_cap_bp ? '不使用' : e.opening_count ? `${e.opening_count} 只`
+      : e.minute < 565 ? '等待撮合' : e.minute < 570 ? '采集中' : '无有效快照';
+    const status = !e.opening_cap_bp ? '按本策略交易时段执行'
+      : e.minute >= 610 ? '10:10 后不再调整'
+      : !e.opening_count ? '缺失时竞价权重为零'
+      : `逐股核对 · 最多 ±${bp(e.opening_cap_bp)}`;
+    const target = e.base_weight_bp !== s.weight_bp ? `${bp(e.base_weight_bp)} → ${bp(s.weight_bp)}` : bp(s.weight_bp);
+    return `<div class="env-strip" data-k="market-sizing">
+        <div><small>${paused ? '主板行情' : '主板等权涨跌'} ${e.ts ? '· ' + hhmmss(e.ts) : ''}</small>
+          <b class="${cls(e.mean_bp)}">${e.count ? change(e.mean_bp) : paused ? phase : '—'}</b><span>${pool}</span></div>
+        <div><small>大盘对新仓的调整</small>
+          <b class="${live ? cls(e.market_bp) : ''}">${impact}</b>
+          <span>${live ? `相对原目标 · 上限 ±${bp(e.market_cap_bp)}` : caption || '等待行情'}</span>
+          ${live ? `<div class="env-meter" aria-hidden="true"><i style="left:clamp(.3rem,${marker}%,100% - .3rem)"></i></div>` : ''}</div>
+        <div><small>开盘竞价快照</small><b>${auction}</b><span>${status}</span></div>
+        <div><small>示例目标占权益</small><b>${target}</b><span>按 50 分演示 · 逐股预算见选股视野</span></div>
+      </div>`;
+  }
+  function climateHelp(s) {
+    const e = s?.environment;
+    if (!e?.market_cap_bp) return '';
+    return `<p><b>大盘调整</b>　用同一帧主板行情，涨跌家数差占比权重 60%，等权平均涨跌幅权重 40%（±2% 达到满幅）。只缩放新仓目标，幅度不超过原目标的 ±${bp(e.market_cap_bp)}。行情过期或覆盖不足沿用原预算。实际金额仍受单票上下限、可用资金和整手取整影响。</p>
+      ${e.opening_cap_bp ? `<p><b>竞价调整</b>　仅使用 09:25 至 09:30 前已收到且与开盘价一致的撮合快照。现价高于撮合价调高，跌破则调低，偏离 1% 达到满幅。撮合额低于 300 万元按比例减轻，最多 ±${bp(e.opening_cap_bp)}，从 09:30 起逐渐减到 10:10 的零。缺失时不作竞价调整。大盘与竞价相加，合计不超过原目标的 ±12%。</p>` : ''}`;
+  }
+  function candidateClimate(w, target) {
+    if (w.base_weight_bp == null) return '';
+    const delta = n => (n > 0 ? '+' : '') + bp(n);
+    const opening = w.opening_price
+      ? `<small>竞价 ${px(w.opening_price)} · ${(w.opening_amount / 10000).toFixed(1)} 万元</small>` : '';
+    const diff = target && (w.market_bp || w.opening_used)
+      ? `<small>原目标 ${bp(w.base_weight_bp)} · 大盘 ${delta(w.market_bp)}${w.opening_used ? ' · 竞价 ' + delta(w.opening_bp) : ''}</small>` : '';
+    const base = target && w.budget > 0 && w.base_budget !== w.budget && w.base_budget != null
+      ? `<small>调整前 ¥ ${yuan(w.base_budget)}</small>` : '';
+    return base + diff + opening;
+  }
+
   function sizingPanel(d, explain = false) {
     const s = d.sizing;
     if (!s) return '';
@@ -1753,6 +1807,7 @@
     return panel('智能仓位', 'POSITION SIZING', status + (trend ? '。回补资金单独预留，按实际减仓股数接回。' : '。'),
       `<div class="sizing-grid${modern ? ' by-signal' : ''}" data-k="sizing">${stats.map(([label,value,note]) =>
         `<div data-k="${esc(label)}"><small>${esc(label)}</small><b>${esc(value)}</b><span>${esc(note)}</span></div>`).join('')}</div>
+      ${sizingClimate(s)}
       ${explain ? `<div class="sizing-help" data-k="formula">
         <p><b>历史胜率</b>　取本个体最近 50 笔完整平仓，扣费后盈利才算胜。${single ? '' : '分批卖出和回补不重复计数。'}策略平滑胜率为（胜笔数 + 4）÷（平仓笔数 + 8），暂无记录时从 50% 起步。</p>
         ${modern ? `<p><b>信号强弱</b>　入选后按本策略的选股条件打分。0～39 分为弱，40～69 分为中，70～100 分为强。完整平仓后，按开仓时的强度计入对应档位。没有记录强度的旧交易不分档。</p>
@@ -1760,6 +1815,7 @@
         ${single ? '<p><b>全仓打板</b>　空仓时只买第一顺位。信号强度、顺位和历史胜率不改变买入预算。卖出信号触发后，一次卖出全部可卖股数。</p>'
           : `<p><b>单票预算</b>　信号越强、调整胜率越高，越接近单票上限。${d.params?.engine === 'volatility' || d.id === 'qvol' ? '低波轮动的同分顺位来自股票代码，不影响预算。' : '同轮顺位靠后时调低增配金额。'}胜率只影响金额，持仓数量上限为 ${esc(s.limit)} 只。</p>`}
         ${d.strategy_key === 'dragon_board' ? '<p><b>龙头打板</b>　增配时对信号强度比例取平方根，再向下取整到整数百分比。例如 64 分按 80% 的强度计算增配，历史分档仍用原始 64 分。</p>' : ''}` : ''}
+        ${climateHelp(s)}
         <p><b>实际成交</b>　${single ? '以全部可用现金支付股款和买入费用，按每手 100 股向下取整。余额可能不足一手，实际仓位会随股价变化。'
           : '每笔成交后重算可用资金，扣除预留后按整手向下取整。'}卖一缺失或预算不足一手及费用时跳过。各票预算见「选股视野」的候选明细。</p>
       </div>` : ''}`, 'd12');
@@ -2162,7 +2218,7 @@
         <small>${esc(w.hits ?? '—')} 次${!brief && w.first_m != null ? ' · 首次 ' + mm(w.first_m) : ''}${group !== 'previous' && !sized && w.held ? ' · 已持仓' : ''}</small></td>
       <td class="mono">${price}<small class="${cls(w.chg_bp)}">${w.chg_bp != null ? (w.chg_bp >= 0 ? '+' : '') + bp(w.chg_bp) : '—'}</small></td>
       ${brief ? '' : `<td class="reason">${esc(reason || '—')}</td>`}
-      ${sized ? `<td class="mono watch-budget">${budget}</td>
+      ${sized ? `<td class="mono watch-budget">${budget}${candidateClimate(w, target)}</td>
         <td class="mono">${target ? `${bp(w.weight_bp)}
           <span class="watch-weight" aria-hidden="true"><i style="width:${Math.min(100,Math.max(0, w.weight_bp / (sized.cap_bp || 10000) * 100))}%"></i></span>` : '—'}</td>
         <td class="mono">${w.adjusted_bp == null ? '—' : bp(w.adjusted_bp)}</td>
@@ -2209,7 +2265,7 @@
       顺位来自入选当轮。强度和胜率仅供复盘，历史候选的预算不能相加。</div>`
       : d.sizing?.cap_bp != null ? `<div class="sizing-note" data-k="hero">
       <b>单票上限 ${bpv(d.sizing.cap_bp)}</b>　顺位取自入选当轮有卖一的候选。同档只统计其他标的。
-      目标仓位条以单票上限为满格。预算逐只按扣除预留后的可用资金估算，不能相加。实际成交按整手取整并计入费用。</div>` : '';
+      目标仓位条以单票上限为满格。预算按当前行情和可用资金逐只估算，不能相加。开仓时的实际调整见成交流水。实际成交按整手取整并计入费用。</div>` : '';
     const empty = loading ? '正在读取本策略的入选记录…' : unavailable
       ? '上一交易日未留存候选明细，无法确认入选情况' : c.partial
       ? `暂无可核实的入选记录，成交可在<a href="#/agent/${encodeURIComponent(d.id || S.agent)}/records">交易与复盘</a>中核对`
@@ -2287,6 +2343,12 @@
     }
   }
 
+  function entryEffect(f) {
+    if (f.side !== '买入') return '';
+    const found = / · 目标 ([\d.]+%) · 原目标 ([\d.]+%) · (大盘 [+-][\d.]+%(?: · 竞价 [+-][\d.]+%)?)$/.exec(f.reason || '');
+    return found ? `<small class="env-receipt">目标 ${found[2]} → ${found[1]}<br>${found[3]}</small>` : '';
+  }
+
   function tabRecords(d, asPanels = false) {
     const rt = d.round_trips || [], days = d.days || [], rv = d.reviews_full || [];
     const history = S.history?.id === d.id ? S.history : null;
@@ -2311,7 +2373,7 @@
           <td class="mono" style="color:var(--dim)">${yuan((f.fee||0)+(f.stamp||0)+(f.impact||0))}</td>
           <td class="mono ${f.pnl == null ? '' : cls(f.pnl)}">${f.pnl == null ? '—' : signed(f.pnl)}</td>
           ${trend ? `<td>${trendTicket(costs, f.id)}</td>` : ''}
-          <td class="reason" title="${esc(f.reason)}">${esc(f.reason)}</td></tr>`).join('')
+          <td class="reason" title="${esc(f.reason)}">${esc(f.reason)}${entryEffect(f)}</td></tr>`).join('')
           || `<tr data-k="empty"><td colspan="${trend ? 11 : 10}" class="empty">暂无成交</td></tr>`}</tbody></table></div>${pager}`, 'd12'),
       panel('配对交易', 'ROUND TRIPS', rt.some(t => t.id == null) ? '旧版配对记录' : '从建仓至清仓算一笔 · 含双边费用',
         `<div class="table-scroll" data-k="scroll" style="max-height:330px"><table class="tape"><thead><tr>
